@@ -249,6 +249,8 @@
       { v: "pecho", emoji: "🫁", label: "Pecho" },
     ],
     days: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ v: n, label: String(n), desc: n === 1 ? "día" : "días" })),
+    weekdays: ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+      .map((d, i) => ({ v: i, label: ["L", "M", "X", "J", "V", "S", "D"][i], desc: d.slice(0, 3) })),
     minutes: [10, 15, 20, 30, 45, 60].map((n) => ({ v: n, label: String(n), desc: "minutos" })),
     place: [
       { v: "casa", emoji: "🏠", label: "En casa" },
@@ -295,7 +297,7 @@
     pregnant: "embarazo o parto reciente",
   };
 
-  const SURVEY_STEPS = ["intro", "name", "sex", "goal", "level", "areas", "days", "minutes", "place", "equipment", "age", "health", "risk", "pains", "daily", "summary"];
+  const SURVEY_STEPS = ["intro", "name", "sex", "goal", "level", "areas", "days", "weekdays", "minutes", "place", "equipment", "age", "health", "risk", "pains", "daily", "summary"];
   const COUNTED_STEPS = SURVEY_STEPS.filter((s) => !["intro", "risk", "summary"].includes(s));
 
   const healthQsFor = (a) => HEALTH_QS.filter((h) => !h.notFor || h.notFor !== a.sex);
@@ -306,7 +308,7 @@
     const p = state.profile;
     return {
       name: p ? p.name : "",
-      sex: null, goal: null, level: null, areas: [], days: p && p.goals.workouts ? p.goals.workouts : null, minutes: null,
+      sex: null, goal: null, level: null, areas: [], weekdays: [], days: p && p.goals.workouts ? p.goals.workouts : null, minutes: null,
       place: null, equipment: [], age: "", health: {}, riskAck: false, pains: [],
       water: p ? p.goals.water : 8, steps: p ? p.goals.steps : "", sleep: p ? p.goals.sleep : 8,
     };
@@ -317,6 +319,7 @@
     const answers = mode === "edit" && state.profile.survey
       ? JSON.parse(JSON.stringify({ ...state.profile.survey, name: state.profile.name, ...state.profile.goals, riskAck: true }))
       : newSurveyAnswers();
+    if (!Array.isArray(answers.weekdays)) answers.weekdays = [];
     ui.survey = { mode, step: step || (mode === "edit" ? "summary" : "intro"), a: answers, editing: null, dir: 1 };
     window.scrollTo({ top: 0 });
     render(true);
@@ -327,6 +330,7 @@
       case "name": return String(a.name).trim().length > 0;
       case "sex": case "goal": case "level": case "days": case "minutes": case "place": return a[step] != null;
       case "areas": case "equipment": case "pains": return a[step].length > 0;
+      case "weekdays": return a.weekdays.length === a.days;
       case "age": { const n = Number(a.age); return Number.isInteger(n) && n >= 18 && n <= 100; }
       case "health": return healthQsFor(a).every((h) => a.health[h.k]);
       case "risk": return a.riskAck;
@@ -351,10 +355,10 @@
     return SURVEY_STEPS[Math.max(0, i)];
   }
 
-  function choiceHtml(key, multi, opts, compact) {
+  function choiceHtml(key, multi, opts, compact, extraClass) {
     const a = ui.survey.a;
     const sel = (v) => (multi ? a[key].includes(v) : a[key] === v);
-    return `<div class="opts ${compact ? "compact" : ""}" role="${multi ? "group" : "radiogroup"}">
+    return `<div class="opts ${compact ? "compact" : ""} ${extraClass || ""}" role="${multi ? "group" : "radiogroup"}">
       ${opts.map((o) => `
         <button type="button" class="opt" data-action="sv-pick" data-key="${key}" data-v="${o.v}" data-multi="${multi ? 1 : 0}"
           role="${multi ? "checkbox" : "radio"}" aria-checked="${sel(o.v)}">
@@ -417,6 +421,21 @@
           body: choiceHtml("days", false, SURVEY.days, true) +
             (a.days >= 6 ? '<div class="note">💜 Tu plan incluirá sesiones suaves para que tu cuerpo descanse y se recupere: el descanso también es parte del progreso.</div>' : ""),
         };
+      case "weekdays": {
+        const n = a.weekdays.length;
+        const sorted = [...a.weekdays].sort();
+        const consecutive = sorted.some((d, i) => i > 0 && d - sorted[i - 1] === 1) || (sorted.includes(0) && sorted.includes(6));
+        const count = n === a.days ? `✅ Elegiste ${n} ${n === 1 ? "día" : "días"}.`
+          : n < a.days ? `Elige ${a.days - n} ${a.days - n === 1 ? "día" : "días"} más (${n} de ${a.days}).`
+          : `Elegiste ${n}: quita ${n - a.days} para quedar con ${a.days}.`;
+        return {
+          title: "¿Qué días quieres entrenar?",
+          hint: `Elige ${a.days} ${a.days === 1 ? "día" : "días"}. Te dejamos una sugerencia: cámbiala como quieras.`,
+          body: choiceHtml("weekdays", true, SURVEY.weekdays, true, "week") +
+            `<p class="week-count" aria-live="polite">${count}</p>` +
+            (consecutive && a.days < 7 ? '<div class="note">💡 Si entrenas días seguidos, tu plan alternará las zonas del cuerpo para que tus músculos descansen al menos 48 horas, como recomienda el ACSM.</div>' : ""),
+        };
+      }
       case "minutes":
         return { title: "¿Cuántos minutos por sesión?", hint: "Incluye calentamiento y vuelta a la calma. Todo movimiento suma.", body: choiceHtml("minutes", false, SURVEY.minutes, true) };
       case "place":
@@ -500,6 +519,7 @@
           ["level", "Nivel", labelOf("level", a.level)],
           ["areas", "Áreas", a.areas.map((v) => labelOf("areas", v)).join(", ")],
           ["days", "Días por semana", a.days],
+          ["weekdays", "Días de entrenamiento", [...a.weekdays].sort().map((d) => SURVEY.weekdays[d].desc).join(", ")],
           ["minutes", "Minutos por sesión", `${a.minutes} min`],
           ["place", "Lugar", labelOf("place", a.place)],
           ["equipment", "Equipamiento", a.equipment.map((v) => labelOf("equipment", v)).join(", ")],
@@ -553,7 +573,7 @@
   function finishSurvey() {
     const a = ui.survey.a;
     const survey = {
-      sex: a.sex, goal: a.goal, level: a.level, areas: a.areas, days: a.days, minutes: a.minutes,
+      sex: a.sex, goal: a.goal, level: a.level, areas: a.areas, days: a.days, weekdays: [...a.weekdays].sort(), minutes: a.minutes,
       place: a.place, equipment: a.equipment, age: Number(a.age),
       health: Object.fromEntries(healthQsFor(a).map((h) => [h.k, a.health[h.k]])),
       healthRisks: healthRisks(a), pains: a.pains,
@@ -575,7 +595,12 @@
     toast(mode === "edit" ? "Respuestas guardadas" : "¡Listo! Tus respuestas quedaron guardadas 💜");
   }
 
+  // Días sugeridos, repartidos en la semana (0 = lunes)
+  const WEEKDAY_SUGGEST = { 1: [0], 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 4], 5: [0, 1, 2, 4, 5], 6: [0, 1, 2, 3, 4, 5], 7: [0, 1, 2, 3, 4, 5, 6] };
+
   function svGo(step, dir) {
+    const a = ui.survey.a;
+    if (step === "weekdays" && a.weekdays.length !== a.days) a.weekdays = [...(WEEKDAY_SUGGEST[a.days] || [])];
     ui.survey.step = step;
     ui.survey.dir = dir;
     ui.survey.animate = true; // solo al cambiar de pregunta
@@ -612,6 +637,9 @@
       // Editando desde el resumen: vuelve al resumen (salvo si falta confirmar el aviso de salud)
       if (sv.editing) {
         if (sv.step === "health" && healthRisks(sv.a).length && !sv.a.riskAck) return svGo("risk", 1);
+        if (sv.step === "days" && sv.a.weekdays.length !== sv.a.days) return svGo("weekdays", 1);
+        // Preguntas nuevas pendientes (para quien ya había respondido la encuesta)
+        if (sv.pending && sv.pending.length) { const nx = sv.pending.shift(); sv.editing = nx; return svGo(nx, 1); }
         sv.editing = null;
         return svGo("summary", 1);
       }
@@ -1713,10 +1741,19 @@
   // Quien ya usaba la app responde la encuesta una vez (sus datos se mantienen)
   if (state.profile && !state.profile.survey) {
     ui.survey = { mode: "migrate", step: "intro", a: newSurveyAnswers(), editing: null, dir: 1 };
-  } else if (state.profile && state.profile.survey && !state.profile.survey.sex) {
-    // Pregunta nueva: se hace una sola vez y vuelve al resumen
-    openSurvey("edit", "sex");
-    ui.survey.editing = "sex";
+  } else if (state.profile && state.profile.survey) {
+    // Preguntas agregadas después: se hacen una sola vez y luego se vuelve al resumen
+    const sv0 = state.profile.survey;
+    const missing = [];
+    if (!sv0.sex) missing.push("sex");
+    if (!Array.isArray(sv0.weekdays) || sv0.weekdays.length !== sv0.days) missing.push("weekdays");
+    if (missing.length) {
+      openSurvey("edit", missing[0]);
+      if (!ui.survey.a.weekdays) ui.survey.a.weekdays = [];
+      ui.survey.editing = missing[0];
+      ui.survey.pending = missing.slice(1);
+      svGo(missing[0], 1);
+    }
   }
   render(true);
 })();

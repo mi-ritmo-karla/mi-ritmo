@@ -624,3 +624,13 @@ select.input { appearance: none; -webkit-appearance: none; padding-right: 40px;
 .sum-row strong { display: block; font-weight: 700; }
 .sum-edit { color: var(--morado); font-weight: 700; font-size: .85rem; flex: none; }
 .toast { width: max-content; }
+
+/* Días de la semana: una fila de 7 botones */
+.opts.week { grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.opts.week .opt { padding: 10px 0 8px; min-height: 70px; border-radius: 16px; }
+.opts.week .opt strong { font-size: 1.25rem; }
+.opts.week .opt small { font-size: .72rem; }
+.opts.week .opt-check { display: none; }
+.opts.week .opt[aria-checked="true"] { background: var(--morado); border-color: var(--morado); }
+.opts.week .opt[aria-checked="true"] strong, .opts.week .opt[aria-checked="true"] small { color: #fff; }
+.week-count { font-weight: 700; margin: 14px 2px 0; }
