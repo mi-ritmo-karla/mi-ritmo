@@ -934,6 +934,7 @@
     keepAwake(false);
     SOUND.finish();
     saveData();
+    groupTrained();
   }
 
   function tick() {
@@ -2384,6 +2385,7 @@
     try {
       const g = await Cloud.myGroup();
       saveGroup(g);
+      await syncShare();
       ui.grp.msg = "";
       if (g && pendingJoin === g.code) { pendingJoin = ""; writeLocal(JOIN_KEY, null); }
     } catch (e) {
@@ -2422,14 +2424,181 @@
     return `¡Entrenemos juntos en Mi Ritmo! 💪 Únete a mi grupo "${group.name}" con este enlace: ${Cloud.APP_URL}?unirse=${group.code} (código ${group.code})`;
   }
 
+  /* ---------- G2: entrenar juntos ---------- */
+  const MAIN_SECTION = (e) => !["Calentamiento", "Vuelta a la calma"].includes(e.section);
+  const TRAINED_KEY = "miRitmo.grupoEntrene"; // día entrenado que falta avisar al grupo (sin internet)
+
+  // Lo que comparto con el grupo: los días y ejercicios de mi plan. Nada de salud.
+  function shareDoc() {
+    const days = {};
+    if (state.plan) {
+      state.plan.sessions.forEach((ps) => {
+        const r = routineById(ps.routineId);
+        if (!r) return;
+        days[ps.day] = {
+          title: ps.title, emoji: ps.emoji,
+          ex: [...new Set(r.exercises.filter((e) => MAIN_SECTION(e) && e.libId).map((e) => e.libId))],
+          routine: { rest: r.rest, exercises: r.exercises.map((e) => ({ name: e.name, type: e.type, value: e.value, anim: e.anim, libId: e.libId, section: e.section, rest: e.rest })) },
+        };
+      });
+    }
+    return { v: 1, days };
+  }
+  const hashOf = (str) => { let h = 0; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0; return String(h); };
+
+  // Sube mi plan al grupo si cambió, y avisa si entrené hoy
+  async function syncShare() {
+    if (!group || !Cloud.hasSession() || !navigator.onLine) return;
+    const me = group.members.find((m) => m.me);
+    if (!me) return;
+    const doc = shareDoc();
+    const h = hashOf(JSON.stringify(doc));
+    const fields = {};
+    if (!me.share || me.share.h !== h) fields.share = { ...doc, h };
+    const pending = readLocal(TRAINED_KEY);
+    if (pending && me.trainedOn !== pending) fields.trained_on = pending;
+    if (!Object.keys(fields).length) return;
+    try {
+      await Cloud.updateMe(fields);
+      if (fields.share) me.share = fields.share;
+      if (fields.trained_on) me.trainedOn = fields.trained_on;
+      writeLocal(TRAINED_KEY, null);
+      saveGroup(group);
+    } catch (e) { console.warn("No se pudo actualizar el grupo", e.raw || e); }
+  }
+
+  // Al terminar una sesión
+  function groupTrained() {
+    if (!group) return;
+    writeLocal(TRAINED_KEY, dateKey());
+    syncShare();
+  }
+
+  const daysOf = (m) => (m.me ? shareDoc().days : (m.share && m.share.days) || {});
+  const trainedToday = (m) => (m.me ? state.history.some((h) => h.date === dateKey()) : m.trainedOn === dateKey());
+  const exName = (id) => { const l = Exercises.get(id); return l ? l.name : id; };
+
+  // Ejercicios que tengo en común con otra persona un día
+  function commonEx(m, day) {
+    const mine = (daysOf(group.members.find((x) => x.me) || {})[day] || {}).ex || [];
+    const theirs = (daysOf(m)[day] || {}).ex || [];
+    return mine.filter((id) => theirs.includes(id));
+  }
+
+  // Días en que entrenan al menos dos personas del grupo
+  function togetherDays() {
+    const out = [];
+    for (let d = 0; d < 7; d++) if (group.members.filter((m) => daysOf(m)[d]).length >= 2) out.push(d);
+    return out;
+  }
+
+  // Sesión juntos: la más corta de quienes entrenan hoy, adaptada a mis molestias y salud
+  function jointRoutine() {
+    const t = weekdayIdx();
+    const cands = group.members.map((m) => ({ m, d: daysOf(m)[t] })).filter((x) => x.d && x.d.routine && x.d.routine.exercises.length);
+    if (!cands.some((x) => !x.m.me)) return null;
+    const mins = (x) => routineMinutes({ rest: x.d.routine.rest || REST_SECONDS, exercises: x.d.routine.exercises });
+    const pick = cands.reduce((a, b) => (mins(b) < mins(a) ? b : a));
+    const sv = state.profile && state.profile.survey;
+    const changed = [];
+    const exercises = [];
+    pick.d.routine.exercises.forEach((e) => {
+      const lib = Exercises.get(e.libId);
+      if (!lib || !sv || Plan.canUse(lib, sv, true)) { exercises.push({ ...e, id: uid() }); return; }
+      const alt = lib.easier && Exercises.get(lib.easier);
+      if (alt && Plan.canUse(alt, sv, true)) {
+        exercises.push({ ...e, id: uid(), name: alt.name, anim: alt.id, libId: alt.id, type: alt.type, value: alt.value });
+      }
+      if (!changed.includes(lib.name)) changed.push(lib.name);
+    });
+    if (!exercises.length) return null;
+    return {
+      routine: {
+        id: uid(), name: `🤝 Juntos: ${pick.d.title}`.slice(0, 40), joint: dateKey(), rest: pick.d.routine.rest || REST_SECONDS,
+        description: pick.m.me ? "Tu sesión de hoy, para hacerla en grupo" : `La sesión de hoy de ${pick.m.name}`,
+        exercises,
+      },
+      from: pick.m, changed,
+    };
+  }
+
+  function cheerLink(m) {
+    const text = trainedToday(m)
+      ? `¡Bien ahí, ${m.name}! Vi que ya entrenaste hoy 🎉 — desde Mi Ritmo`
+      : `¡Vamos, ${m.name}! Hoy toca entrenar 💪 ¡Tú puedes! — desde Mi Ritmo`;
+    return `https://wa.me/?text=${encodeURIComponent(text)}`;
+  }
+
+  // Resumen corto para la tarjeta de Hoy
+  function groupTodayLine() {
+    const t = weekdayIdx();
+    const others = group.members.filter((m) => !m.me && daysOf(m)[t]);
+    const iTrain = !!daysOf(group.members.find((m) => m.me) || {})[t];
+    if (others.length) {
+      const names = others.map((m) => m.name).join(" y ");
+      if (!iTrain) return `Hoy entrena ${names}`;
+      const common = others.reduce((n, m) => Math.max(n, commonEx(m, t).length), 0);
+      return `Hoy entrenas con ${names}${common ? ` · ${common} ${common === 1 ? "ejercicio" : "ejercicios"} en común` : ""}`;
+    }
+    const tog = togetherDays().filter((d) => d !== t);
+    if (tog.length) {
+      const next = tog.map((d) => ({ d, k: (d - t + 7) % 7 })).sort((a, b) => a.k - b.k)[0];
+      return `Próximo día juntos: ${next.k === 1 ? "mañana" : Plan.DAY_NAMES[next.d].toLowerCase()}`;
+    }
+    return `${group.members.length} de ${GROUP_MAX} personas`;
+  }
+
+  function groupTodayHtml() {
+    const t = weekdayIdx();
+    const rows = group.members.map((m, i) => {
+      const d = daysOf(m)[t];
+      const done = trainedToday(m);
+      const common = !m.me && d ? commonEx(m, t) : [];
+      const status = done ? "✅ Ya entrenó" : d ? `${d.emoji || "💪"} ${esc(d.title)}` : (m.me || (m.share && m.share.days)) ? "🌙 Descansa" : "Aún no comparte su plan";
+      return `
+        <li>${avatarHtml(m.name, i)}
+          <div class="grp-row-info"><b>${esc(m.name)}${m.me ? " <small>(tú)</small>" : ""}</b>
+            <span>${m.me && done ? "✅ Ya entrenaste" : status}</span>
+            ${common.length ? `<span class="grp-common">En común contigo: ${common.map((id) => esc(exName(id))).join(", ")}</span>` : ""}
+          </div>
+          ${m.me ? "" : `<a class="icon-btn small grp-cheer" href="${cheerLink(m)}" target="_blank" rel="noopener" aria-label="Mandar ánimo a ${esc(m.name)} por WhatsApp">💬</a>`}
+        </li>`;
+    }).join("");
+    const joint = jointRoutine();
+    return `
+      <article class="card" style="--i:0">
+        <h2>Hoy</h2>
+        <ul class="grp-members">${rows}</ul>
+        ${joint ? `<button class="btn coral block" data-action="group-joint" style="margin-top:12px">🤝 Entrenar juntos hoy</button>
+          <p class="muted" style="margin:8px 0 0;font-size:.9rem">Usa la sesión más corta de hoy${joint.from.me ? " (la tuya)" : `: la de ${esc(joint.from.name)}`}, adaptada a tus molestias.</p>` : ""}
+      </article>`;
+  }
+
+  function groupWeekHtml() {
+    const t = weekdayIdx();
+    const tog = togetherDays();
+    return `
+      <article class="card" style="--i:1">
+        <h2>Esta semana</h2>
+        <p class="muted" style="margin:4px 0 12px">${tog.length ? `Entrenan juntos: ${tog.map((d) => Plan.DAY_NAMES[d]).join(", ")}` : "Aún no coinciden en ningún día."}</p>
+        <div class="grp-week" role="table" aria-label="Días de entrenamiento del grupo">
+          <div class="gw-row" role="row"><span role="columnheader"></span>${DAY_SHORT.map((l, d) => `<span role="columnheader" class="gw-day ${d === t ? "today" : ""} ${tog.includes(d) ? "together" : ""}">${l}</span>`).join("")}</div>
+          ${group.members.map((m, i) => `
+            <div class="gw-row" role="row"><span role="rowheader" class="gw-name">${avatarHtml(m.name, i)}</span>
+              ${DAY_SHORT.map((l, d) => { const x = daysOf(m)[d]; return `<span role="cell" class="gw-cell ${x ? "on" : ""}" aria-label="${esc(m.name)}, ${Plan.DAY_NAMES[d]}: ${x ? esc(x.title) : "descanso"}">${x ? x.emoji || "💪" : ""}</span>`; }).join("")}
+            </div>`).join("")}
+        </div>
+      </article>`;
+  }
+
   function groupCardHtml() {
     if (group) {
       return `
         <article class="card accent grp-card" style="--i:3;--acento:var(--morado)">
           <div class="card-row">
             <div style="min-width:0"><h2>🤝 ${esc(group.name)}</h2>
-              <p class="muted">${group.members.length} de ${GROUP_MAX} personas</p></div>
-            <div class="grp-avatars">${group.members.map((m, i) => avatarHtml(m.name, i)).join("")}</div>
+              <p class="muted">${esc(groupTodayLine())}</p></div>
+            <div class="grp-avatars">${group.members.map((m, i) => `<span class="grp-av-wrap">${avatarHtml(m.name, i)}${trainedToday(m) ? '<span class="grp-done" aria-label="ya entrenó">✓</span>' : ""}</span>`).join("")}</div>
           </div>
           <button class="btn suave block" data-action="group-open" style="margin-top:12px">Ver mi grupo</button>
         </article>`;
@@ -2541,12 +2710,9 @@
     const full = group.members.length >= GROUP_MAX;
     return `${head(`🤝 ${esc(group.name)}`, `${group.members.length} de ${GROUP_MAX} personas`)}
       ${msg ? `<article class="card" style="--i:0">${msg}</article>` : ""}
-      <article class="card" style="--i:0">
-        <h2>Integrantes</h2>
-        <ul class="grp-members">
-          ${group.members.map((m, i) => `<li>${avatarHtml(m.name, i)}<span>${esc(m.name)}${m.me ? ' <small>(tú)</small>' : ""}</span></li>`).join("")}
-        </ul>
-      </article>
+      ${groupTodayHtml()}
+      ${groupWeekHtml()}
+
       ${full ? "" : `
       <article class="card" style="--i:1">
         <h2>Invitar</h2>
@@ -2614,6 +2780,18 @@
 
   const GROUP_ACTIONS = {
     "group-open": openGroup,
+    "group-joint": () => {
+      if (sessionLive()) return toast("Termina o detén la rutina que tienes en curso");
+      const j = jointRoutine();
+      if (!j) return toast("Hoy no hay otra sesión del grupo");
+      state.routines = state.routines.filter((r) => !r.joint);
+      state.routines.unshift(j.routine);
+      state.dayChoice = { date: dateKey(), routineId: j.routine.id };
+      ui.sub = null;
+      ui.previewIndex = 0;
+      go("rutina");
+      toast(j.changed.length ? `Listo. Adaptamos ${j.changed.length} ${j.changed.length === 1 ? "ejercicio" : "ejercicios"} a tus molestias` : "Listo: hoy entrenan la misma sesión 🤝");
+    },
     "group-close": () => { ui.sub = null; render(true); },
     "group-hide": () => { writeLocal(GROUP_HIDE_KEY, "1"); render(); toast("Puedes abrirlo cuando quieras desde Ajustes ⚙️"); },
     "group-email": () => { ui.grp.step = "email"; ui.grp.msg = ""; render(); },
@@ -2673,6 +2851,7 @@
         if (v === edits) sync.dirty = false;
         writeSync();
         syncState = "ok";
+        syncShare();
       } else {
         // Se guardó algo desde otro aparato: se juntan ambos cambios
         pushing = false;
@@ -2906,7 +3085,7 @@
   window.addEventListener("online", () => { pullNow(); });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") { if (sync.dirty) pushNow(); }
-    else if (Date.now() - lastPull > 30000) pullNow();
+    else if (Date.now() - lastPull > 30000) { pullNow(); if (group) refreshGroup(true); }
   });
 
   /* =========================================================
@@ -3264,6 +3443,11 @@
       ui.survey.pending = missing.slice(1);
       svGo(missing[0], 1);
     }
+  }
+  // Las sesiones "juntos" son solo del día en que se eligieron
+  if (state.routines.some((r) => r.joint && r.joint !== dateKey() && !(sessionLive() && session.routineId === r.id))) {
+    state.routines = state.routines.filter((r) => !r.joint || r.joint === dateKey() || (sessionLive() && session.routineId === r.id));
+    if (!routineById(state.activeRoutineId)) state.activeRoutineId = state.routines[0] ? state.routines[0].id : null;
   }
   // Quien ya respondió la encuesta recibe su plan semanal la primera vez
   let planNew = false;

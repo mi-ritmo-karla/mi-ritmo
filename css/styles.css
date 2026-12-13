@@ -837,3 +837,31 @@ details.privacy summary { list-style: none; gap: 6px; text-decoration: underline
 details.privacy summary::-webkit-details-marker { display: none; }
 details.privacy summary::after { content: "›"; font-size: 1.3rem; transition: transform .2s; text-decoration: none; }
 details.privacy[open] summary::after { transform: rotate(90deg); }
+
+/* ---------- Grupo: entrenar juntos ---------- */
+.grp-av-wrap { position: relative; display: inline-flex; }
+.grp-avatars .grp-av-wrap + .grp-av-wrap { margin-left: -8px; }
+.grp-avatars .grp-av-wrap .grp-avatar { margin-left: 0; }
+.grp-done {
+  position: absolute; right: -3px; bottom: -3px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--morado); color: #fff; font-size: .7rem; font-weight: 800;
+  display: grid; place-items: center; border: 2px solid var(--tarjeta);
+}
+.grp-row-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.grp-row-info span { color: var(--texto-suave); font-weight: 500; font-size: .92rem; }
+.grp-row-info .grp-common { color: var(--morado); font-weight: 600; }
+.grp-cheer { flex: none; text-decoration: none; font-size: 1.2rem; width: 44px; height: 44px; }
+.grp-week { display: grid; gap: 6px; }
+.gw-row { display: grid; grid-template-columns: 40px repeat(7, 1fr); gap: 4px; align-items: center; }
+.gw-day {
+  text-align: center; font-family: var(--titulos); font-weight: 700; font-size: .85rem;
+  color: var(--texto-suave); padding: 4px 0; border-radius: 10px;
+}
+.gw-day.together { background: var(--amarillo); color: var(--texto); }
+.gw-day.today { outline: 2px solid var(--morado); outline-offset: -2px; color: var(--morado); }
+.gw-name .grp-avatar { width: 32px; height: 32px; font-size: .9rem; }
+.gw-cell {
+  height: 34px; border-radius: 10px; background: var(--pista);
+  display: grid; place-items: center; font-size: 1rem;
+}
+.gw-cell.on { background: #FFE9A8; }

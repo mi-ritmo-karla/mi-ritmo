@@ -122,10 +122,12 @@
     createGroup: (groupName, memberName) => call((c) => c.rpc("create_group", { p_group_name: groupName, p_member_name: memberName })),
     joinGroup: (code, memberName) => call((c) => c.rpc("join_group", { p_code: code, p_member_name: memberName })),
     leaveGroup: () => call((c) => c.rpc("leave_group")),
-    async rename(name) {
+    // Cambia lo mío en el grupo: nombre, lo que comparto (share) o el día que entrené (trained_on)
+    async updateMe(fields) {
       const u = await Cloud.user();
-      return call((c) => c.from("members").update({ name }).eq("user_id", u.id));
+      return call((c) => c.from("members").update(fields).eq("user_id", u.id));
     },
+    rename: (name) => Cloud.updateMe({ name }),
     async deleteAccount() {
       await call((c) => c.rpc("delete_my_account"));
       await Cloud.signOut();
