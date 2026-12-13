@@ -523,7 +523,7 @@
           ${showProgress ? `<div class="survey-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><span style="width:${pct}%"></span></div>
             <span class="survey-count">${n >= 0 ? `${n + 1}/${COUNTED_STEPS.length}` : ""}</span>` : ""}
         </div>
-        <div class="sv-step ${sv.dir < 0 ? "back" : ""}">
+        <div class="sv-step ${sv.animate ? "sv-anim" : ""}">
           ${c.top || ""}
           <h1 class="screen-title">${c.title}</h1>
           ${c.hint ? `<p class="screen-sub">${c.hint}</p>` : ""}
@@ -564,6 +564,7 @@
   function svGo(step, dir) {
     ui.survey.step = step;
     ui.survey.dir = dir;
+    ui.survey.animate = true; // solo al cambiar de pregunta
     window.scrollTo({ top: 0 });
     render();
   }
@@ -1391,6 +1392,7 @@
     if (ui.survey) {
       tabbar.hidden = true;
       app.innerHTML = viewSurvey();
+      ui.survey.animate = false; // tocar opciones no vuelve a animar la pantalla
     } else {
       tabbar.hidden = false;
       app.innerHTML = VIEWS[ui.tab]();
