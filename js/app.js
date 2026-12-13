@@ -222,6 +222,11 @@
      Encuesta inicial (una pregunta por pantalla)
      ========================================================= */
   const SURVEY = {
+    sex: [
+      { v: "mujer", emoji: "👩", label: "Mujer" },
+      { v: "hombre", emoji: "👨", label: "Hombre" },
+      { v: "no_decir", emoji: "🙂", label: "Prefiero no decirlo" },
+    ],
     goal: [
       { v: "bajar_peso", emoji: "⚖️", label: "Bajar de peso", desc: "Moverme más y cuidar mi salud" },
       { v: "musculo", emoji: "💪", label: "Ganar músculo", desc: "Ponerme más fuerte" },
@@ -278,7 +283,7 @@
     { k: "chronic", q: "¿Tienes otra enfermedad crónica diagnosticada? (por ejemplo diabetes, enfermedad renal o pulmonar, osteoporosis)" },
     { k: "meds", q: "¿Tomas medicamentos recetados para una enfermedad crónica?" },
     { k: "injury", q: "¿Tienes una lesión o problema en huesos, articulaciones o músculos que pueda empeorar al moverte?" },
-    { k: "pregnant", q: "¿Estás embarazada o tuviste un parto en los últimos 6 meses?", na: true },
+    { k: "pregnant", q: "¿Estás embarazada o tuviste un parto en los últimos 6 meses?", na: true, notFor: "hombre" },
   ];
   const HEALTH_RISK_TEXT = {
     heart: "enfermedad del corazón o presión alta",
@@ -290,17 +295,18 @@
     pregnant: "embarazo o parto reciente",
   };
 
-  const SURVEY_STEPS = ["intro", "name", "goal", "level", "areas", "days", "minutes", "place", "equipment", "age", "health", "risk", "pains", "daily", "summary"];
+  const SURVEY_STEPS = ["intro", "name", "sex", "goal", "level", "areas", "days", "minutes", "place", "equipment", "age", "health", "risk", "pains", "daily", "summary"];
   const COUNTED_STEPS = SURVEY_STEPS.filter((s) => !["intro", "risk", "summary"].includes(s));
 
-  const healthRisks = (a) => HEALTH_QS.filter((h) => a.health && a.health[h.k] === "si").map((h) => h.k);
+  const healthQsFor = (a) => HEALTH_QS.filter((h) => !h.notFor || h.notFor !== a.sex);
+  const healthRisks = (a) => healthQsFor(a).filter((h) => a.health && a.health[h.k] === "si").map((h) => h.k);
   const labelOf = (key, v) => { const o = SURVEY[key].find((x) => x.v === v); return o ? o.label : ""; };
 
   function newSurveyAnswers() {
     const p = state.profile;
     return {
       name: p ? p.name : "",
-      goal: null, level: null, areas: [], days: p && p.goals.workouts ? p.goals.workouts : null, minutes: null,
+      sex: null, goal: null, level: null, areas: [], days: p && p.goals.workouts ? p.goals.workouts : null, minutes: null,
       place: null, equipment: [], age: "", health: {}, riskAck: false, pains: [],
       water: p ? p.goals.water : 8, steps: p ? p.goals.steps : "", sleep: p ? p.goals.sleep : 8,
     };
@@ -319,10 +325,10 @@
   function stepValid(step, a) {
     switch (step) {
       case "name": return String(a.name).trim().length > 0;
-      case "goal": case "level": case "days": case "minutes": case "place": return a[step] != null;
+      case "sex": case "goal": case "level": case "days": case "minutes": case "place": return a[step] != null;
       case "areas": case "equipment": case "pains": return a[step].length > 0;
       case "age": { const n = Number(a.age); return Number.isInteger(n) && n >= 18 && n <= 100; }
-      case "health": return HEALTH_QS.every((h) => a.health[h.k]);
+      case "health": return healthQsFor(a).every((h) => a.health[h.k]);
       case "risk": return a.riskAck;
       case "summary":
         return COUNTED_STEPS.every((s) => stepValid(s, a)) && (!healthRisks(a).length || a.riskAck);
@@ -386,6 +392,12 @@
           hint: "Así te saludaré cada día.",
           body: `<input class="input big-input" data-sv-input="name" maxlength="30" value="${esc(a.name)}" placeholder="Tu nombre" autocomplete="given-name">`,
         };
+      case "sex":
+        return {
+          title: "¿Eres mujer u hombre?",
+          hint: "Mi Ritmo es para todas las personas. Lo usamos para hablarte como prefieras y mostrarte solo las preguntas de salud que te corresponden. Las recomendaciones de ejercicio de la OMS son las mismas para todos.",
+          body: choiceHtml("sex", false, SURVEY.sex),
+        };
       case "goal":
         return { title: "¿Cuál es tu objetivo principal?", hint: "Elige el que más te motive hoy. Puedes cambiarlo después.", body: choiceHtml("goal", false, SURVEY.goal) };
       case "level":
@@ -432,7 +444,7 @@
         return {
           title: "Tu salud",
           hint: "Estas preguntas no reemplazan una evaluación médica: nos ayudan a cuidarte. Se basan en las recomendaciones de evaluación previa del ACSM.",
-          body: `<div class="yn-list">${HEALTH_QS.map((h) => `
+          body: `<div class="yn-list">${healthQsFor(a).map((h) => `
             <div class="yn">
               <p>${esc(h.q)}</p>
               <div class="yn-btns" role="radiogroup" aria-label="${esc(h.q)}">
@@ -483,6 +495,7 @@
       case "summary": {
         const rows = [
           ["name", "Nombre", esc(a.name)],
+          ["sex", "Sexo", labelOf("sex", a.sex)],
           ["goal", "Objetivo", labelOf("goal", a.goal)],
           ["level", "Nivel", labelOf("level", a.level)],
           ["areas", "Áreas", a.areas.map((v) => labelOf("areas", v)).join(", ")],
@@ -540,8 +553,9 @@
   function finishSurvey() {
     const a = ui.survey.a;
     const survey = {
-      goal: a.goal, level: a.level, areas: a.areas, days: a.days, minutes: a.minutes,
-      place: a.place, equipment: a.equipment, age: Number(a.age), health: a.health,
+      sex: a.sex, goal: a.goal, level: a.level, areas: a.areas, days: a.days, minutes: a.minutes,
+      place: a.place, equipment: a.equipment, age: Number(a.age),
+      health: Object.fromEntries(healthQsFor(a).map((h) => [h.k, a.health[h.k]])),
       healthRisks: healthRisks(a), pains: a.pains,
       completedAt: (state.profile && state.profile.survey && state.profile.survey.completedAt) || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -991,7 +1005,7 @@
         ? `<button class="btn amarillo" data-action="session-pause">${ICON.pause} Pausar</button>`
         : `<button class="btn coral pulse" data-action="session-resume">${ICON.play} Continuar</button>`;
       let second;
-      if (resting) second = `<button class="btn suave" data-action="skip-rest">${ICON.next} Saltar descanso</button>`;
+      if (resting) second = `<button class="btn suave" data-action="skip-rest">${ICON.next} Saltar</button>`;
       else if (ex.type === "reps") second = `<button class="btn ${s.running ? "coral pulse" : "suave"}" data-action="reps-done">${ICON.check} ${isLast ? "Terminar" : "¡Listo!"}</button>`;
       else second = `<button class="btn suave" data-action="session-next">${ICON.next} ${isLast ? "Terminar" : "Siguiente"}</button>`;
       controls = pr + second;
@@ -1699,6 +1713,10 @@
   // Quien ya usaba la app responde la encuesta una vez (sus datos se mantienen)
   if (state.profile && !state.profile.survey) {
     ui.survey = { mode: "migrate", step: "intro", a: newSurveyAnswers(), editing: null, dir: 1 };
+  } else if (state.profile && state.profile.survey && !state.profile.survey.sex) {
+    // Pregunta nueva: se hace una sola vez y vuelve al resumen
+    openSurvey("edit", "sex");
+    ui.survey.editing = "sex";
   }
   render(true);
 })();

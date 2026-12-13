@@ -243,7 +243,12 @@ button { cursor: pointer; }
 .ring-time { font-family: var(--titulos); font-size: clamp(1.6rem, 7.5vw, 2.2rem); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .ring-caption { color: var(--texto-suave); font-weight: 600; margin-top: 4px; font-size: .8rem; line-height: 1.2; padding: 0 14px; }
 .timer-controls { display: flex; gap: 12px; }
-.timer-controls .btn { flex: 1; }
+/* Dos botones que siempre caben, incluso en pantallas angostas */
+.timer-controls .btn {
+  flex: 1 1 0; min-width: 0; padding: 0 12px; gap: 8px;
+  font-size: 1rem; line-height: 1.15; text-align: center;
+}
+.timer-controls .btn svg { width: 20px; height: 20px; flex: none; }
 
 .ex-list { list-style: none; margin: 8px 0 0; padding: 0; }
 .ex-item {
