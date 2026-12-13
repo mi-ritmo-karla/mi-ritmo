@@ -4,7 +4,7 @@
    IMPORTANTE: cada vez que se publica un cambio, subir VERSION
    para que los celulares descarguen la versión nueva.
    ========================================================= */
-const VERSION = "mi-ritmo-v2";
+const VERSION = "mi-ritmo-v3";
 
 const ASSETS = [
   "./",
@@ -22,9 +22,19 @@ const ASSETS = [
   "icons/apple-touch-icon.png",
 ];
 
-// Al instalar: guarda todos los archivos de la app
+// Al instalar: descarga todos los archivos de la app y los guarda.
+// Se piden "frescos" (sin usar copias guardadas por el navegador ni por GitHub),
+// para que una versión nueva nunca quede con archivos antiguos.
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(ASSETS)));
+  event.waitUntil((async () => {
+    const cache = await caches.open(VERSION);
+    await Promise.all(ASSETS.map(async (url) => {
+      const fresh = `${url}${url.includes("?") ? "&" : "?"}v=${encodeURIComponent(VERSION)}`;
+      const res = await fetch(fresh, { cache: "reload" });
+      if (!res.ok) throw new Error(`No se pudo descargar ${url}`);
+      await cache.put(url, res);
+    }));
+  })());
 });
 
 // Al activar: borra las versiones antiguas
