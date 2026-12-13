@@ -105,7 +105,7 @@ button { cursor: pointer; }
 }
 .card .muted { color: var(--texto-suave); margin: 0; font-size: 0.95rem; }
 .card-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
 .grid-2 .card { margin-bottom: 0; }
 
 /* Franja de color decorativa en la tarjeta */
