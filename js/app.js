@@ -158,7 +158,12 @@
     return Math.max(1, Math.round((work + rest) / 60));
   }
   const animOf = (e) => (e.anim && Figure.ANIMS[e.anim] ? e.anim : Figure.guess(e.name));
-  const exerciseDetail = (e) => (e.type === "time" ? `${e.value} segundos` : `${e.value} repeticiones`);
+  // Ficha del ejercicio en la biblioteca (también reconoce los ejercicios antiguos por su monito)
+  const libOf = (e) => (e && (Exercises.get(e.libId) || Exercises.get(e.anim))) || null;
+  const exerciseDetail = (e) => {
+    const lib = libOf(e);
+    return (e.type === "time" ? `${e.value} segundos` : `${e.value} repeticiones`) + (lib && lib.perSide ? " por lado" : "");
+  };
 
   /* ---------- Íconos ---------- */
   const ICON = {
@@ -986,6 +991,7 @@
   function viewRutina() {
     if (ui.sub === "routines") return viewRoutines();
     if (ui.sub === "editor") return viewEditor();
+    if (ui.sub === "library") return viewLibrary();
     if (session && session.phase === "done") return viewDone();
 
     const s = sessionLive() ? session : null;
@@ -997,7 +1003,8 @@
           <h2>Crea tu primera rutina</h2><p class="muted" style="margin-bottom:16px">Elige ejercicios por tiempo o por repeticiones.</p>
           <button class="btn coral block" data-action="routine-new">+ Nueva rutina</button>
           ${state.routines.length ? '<button class="btn suave block" data-action="routines" style="margin-top:10px">Mis rutinas</button>' : ""}
-        </article>`;
+        </article>
+        <button class="btn morado block" data-action="library">📚 Biblioteca de ejercicios</button>`;
     }
 
     const idx = s ? s.index : Math.min(ui.previewIndex, r.exercises.length - 1);
@@ -1065,7 +1072,8 @@
             <div class="ring-center"><div class="ring-time" role="timer">${timeTxt}</div><div class="ring-caption">${caption}</div>${clock}</div>
           </div>
         </div>
-        <p class="how-to"><b>Cómo se hace:</b> ${esc(Figure.ANIMS[animOf(shown)].tip)}</p>
+        <p class="how-to"><b>Cómo se hace:</b> ${esc(libOf(shown) ? libOf(shown).tip : "Hazlo a tu ritmo, con movimientos controlados y sin dolor.")}
+          ${libOf(shown) ? `<button type="button" class="text-link" data-action="ex-info" data-id="${libOf(shown).id}">Ver ficha completa</button>` : ""}</p>
         <div class="timer-controls">${controls}</div>
       </article>
 
@@ -1084,7 +1092,8 @@
           }).join("")}
         </ol>
         <p class="muted" style="margin-top:10px">${restOf(r) ? `Descanso de ${restOf(r)} s entre ejercicios.` : "Sin descanso entre ejercicios."}${s ? "" : " Toca un ejercicio para empezar desde ahí."}</p>
-      </article>`;
+      </article>
+      ${s ? "" : `<button class="btn morado block" data-action="library" style="--i:2">📚 Biblioteca de ejercicios</button>`}`;
   }
 
   function viewDone() {
@@ -1130,7 +1139,8 @@
           </div>
         </article>`;
       }).join("") || '<article class="card empty-state"><div class="emoji">📋</div><p class="muted">No tienes rutinas todavía.</p></article>'}
-      <button class="btn morado block" data-action="routine-new" style="margin-top:4px">+ Nueva rutina</button>`;
+      <button class="btn morado block" data-action="routine-new" style="margin-top:4px">+ Nueva rutina</button>
+      <button class="btn suave block" data-action="library" style="margin-top:10px">📚 Biblioteca de ejercicios</button>`;
   }
 
   function animOptions(selected) {
@@ -1181,7 +1191,10 @@
           </div>
         </article>`).join("")}
 
-      <button class="btn suave block" data-action="ex-add" style="margin-bottom:16px">+ Agregar ejercicio</button>
+      <div class="sheet-actions" style="margin:0 0 16px">
+        <button class="btn morado" data-action="ex-add">📚 Agregar de la biblioteca</button>
+        <button class="btn suave" data-action="ex-add-custom">✏️ Uno propio</button>
+      </div>
       <button class="btn coral block" data-action="editor-save">Guardar rutina</button>
       ${isNew ? "" : '<button class="btn peligro block" data-action="routine-delete" style="margin-top:10px">Borrar rutina</button>'}`;
   }
@@ -1302,7 +1315,8 @@
       ui.draft.exercises.splice(i, 1);
       render();
     },
-    "ex-add": () => {
+    "ex-add": () => openLibrary(true),
+    "ex-add-custom": () => {
       ui.draft.exercises.push({ id: uid(), name: "", type: "reps", value: 10, anim: "" });
       render();
       const inputs = app.querySelectorAll('[data-bind="ex.name"]');
@@ -1310,6 +1324,131 @@
       if (last) { last.scrollIntoView({ block: "center", behavior: "smooth" }); last.focus({ preventScroll: true }); }
     },
   };
+
+  /* =========================================================
+     Biblioteca de ejercicios
+     ========================================================= */
+  const LEVELS = { 1: "🌱 Principiante", 2: "🌿 Intermedio", 3: "🌳 Avanzado" };
+  const plain = (t) => String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+  function openLibrary(pick) {
+    ui.libFrom = ui.sub;          // a dónde volver
+    ui.libPick = !!pick;          // true = elegir para agregar a la rutina
+    ui.libCat = ui.libCat || "todos";
+    ui.sub = "library";
+    window.scrollTo({ top: 0 });
+    render(true);
+  }
+  function closeLibrary() {
+    ui.sub = ui.libPick ? "editor" : ui.libFrom || null;
+    ui.libPick = false;
+    window.scrollTo({ top: 0 });
+    render(true);
+  }
+
+  // Molestias que la persona marcó en la encuesta y que piden cuidado en este ejercicio
+  function careFor(lib) {
+    const pains = (state.profile && state.profile.survey && state.profile.survey.pains) || [];
+    return lib.care.filter((c) => pains.includes(c)).map((c) => SURVEY.pains.find((o) => o.v === c).label.toLowerCase());
+  }
+
+  function libMeta(lib) {
+    const val = lib.type === "time" ? `${lib.value} s` : `${lib.value} rep.`;
+    return [LEVELS[lib.level].split(" ")[1], val + (lib.perSide ? " por lado" : ""), ...lib.equip.map((q) => Exercises.EQUIP[q].split(" ")[0])].join(" · ");
+  }
+
+  function viewLibrary() {
+    const cat = ui.libCat;
+    const cats = [{ v: "todos", emoji: "✨", label: "Todos" }, ...Exercises.CATS];
+    const list = Exercises.LIST.filter((e) => cat === "todos" || e.cat === cat);
+    return `
+      <header class="screen-head">
+        <button class="icon-btn" data-action="lib-close" aria-label="Volver">${ICON.back}</button>
+        <div style="flex:1"><h1 class="screen-title">${ui.libPick ? "Agregar ejercicio" : "Biblioteca"}</h1>
+          <p class="screen-sub">${ui.libPick ? "Toca + para sumarlo a tu rutina" : `${Exercises.LIST.length} ejercicios para hacer en casa`}</p></div>
+      </header>
+      <input class="input lib-search" type="search" data-lib-search placeholder="🔎 Buscar ejercicio" aria-label="Buscar ejercicio" autocomplete="off">
+      <div class="filters" role="group" aria-label="Categorías">
+        ${cats.map((c) => `<button type="button" class="filter-chip" data-action="lib-cat" data-v="${c.v}" aria-pressed="${c.v === cat}">${c.emoji} ${c.label}</button>`).join("")}
+      </div>
+      <article class="card" style="--i:0">
+        <ul class="ex-list lib-list">
+          ${list.map((e) => `
+            <li class="ex-item lib-item" data-search="${esc(plain(e.name + " " + e.cat))}">
+              <button type="button" class="lib-open" data-action="ex-info" data-id="${e.id}">
+                <span class="ex-thumb">${Figure.html(e.id, true)}</span>
+                <span class="ex-info"><strong>${esc(e.name)}</strong><span>${libMeta(e)}</span></span>
+              </button>
+              ${ui.libPick ? `<button type="button" class="btn coral round small" data-action="lib-add" data-id="${e.id}" aria-label="Agregar ${esc(e.name)}">+</button>` : ""}
+            </li>`).join("")}
+        </ul>
+        <p class="muted lib-empty" hidden>No encontramos ese ejercicio. Prueba con otra palabra.</p>
+      </article>
+      <p class="muted small-print">Ejercicios clásicos con el peso del cuerpo, basados en las guías de la OMS y del ACSM. Si algo duele, detente y prueba la versión más fácil.</p>`;
+  }
+
+  function sheetExercise(id) {
+    const lib = Exercises.get(id);
+    if (!lib) return;
+    const cat = Exercises.CATS.find((c) => c.v === lib.cat);
+    const care = careFor(lib);
+    const link = (k, label) => lib[k] ? `<button type="button" class="btn suave small" data-action="ex-info" data-id="${lib[k]}">${label}: ${esc(Exercises.get(lib[k]).name)}</button>` : "";
+    openSheet(`
+      <h2>${esc(lib.name)}</h2>
+      <div class="ex-tags">
+        <span>${cat.emoji} ${cat.label}</span><span>${LEVELS[lib.level]}</span>
+        ${lib.equip.map((q) => `<span>${Exercises.EQUIP[q]}</span>`).join("")}
+        ${lib.perSide ? "<span>↔️ Con cada lado</span>" : ""}${lib.impact ? "<span>⚡ Con saltos</span>" : ""}
+      </div>
+      <div class="figure-stage ficha">${Figure.html(lib.id, false)}</div>
+      ${care.length ? `<div class="note warn">💜 Nos contaste que tienes molestias en: ${care.join(", ")}. Hazlo suave y sin dolor. Si molesta, para y prueba la versión más fácil.</div>` : ""}
+      <h3 class="ficha-h">Cómo se hace</h3>
+      <ol class="ficha-steps">${lib.steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
+      <h3 class="ficha-h">Errores comunes</h3>
+      <ul class="ficha-errors">${lib.errors.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+      ${lib.easier || lib.harder ? `<h3 class="ficha-h">Cambiar la dificultad</h3><div class="ficha-links">${link("easier", "⬇️ Más fácil")}${link("harder", "⬆️ Más difícil")}</div>` : ""}
+      <div class="sheet-actions" style="margin-top:18px">
+        ${ui.libPick && ui.sub === "library" ? `<button type="button" class="btn coral" data-action="lib-add" data-id="${lib.id}">+ Agregar a la rutina</button>` : ""}
+        <button type="button" class="btn suave" data-action="close-sheet">Cerrar</button>
+      </div>`);
+    const sheet = $("#sheet");
+    sheet.scrollTop = 0;
+    Figure.start(sheet);
+  }
+
+  const LIBRARY_ACTIONS = {
+    library: () => {
+      if (sessionLive()) return toast("Termina o detén la rutina para ver la biblioteca");
+      openLibrary(false);
+    },
+    "lib-close": closeLibrary,
+    "lib-cat": (el) => { ui.libCat = el.dataset.v; render(); },
+    "ex-info": (el) => sheetExercise(el.dataset.id),
+    "lib-add": (el) => {
+      const lib = Exercises.get(el.dataset.id);
+      if (!lib || !ui.draft) return;
+      ui.draft.exercises.push({ id: uid(), name: lib.name, type: lib.type, value: lib.value, anim: lib.id, libId: lib.id });
+      closeSheet();
+      closeLibrary();
+      toast(`Agregaste: ${lib.name}`);
+      const cards = app.querySelectorAll(".ex-edit");
+      const last = cards[cards.length - 1];
+      if (last) last.scrollIntoView({ block: "center" });
+    },
+  };
+
+  // Buscar en la biblioteca sin redibujar la pantalla (así no se cierra el teclado)
+  document.addEventListener("input", (e) => {
+    if (!e.target.matches("[data-lib-search]")) return;
+    const q = plain(e.target.value.trim());
+    let shown = 0;
+    app.querySelectorAll(".lib-item").forEach((li) => {
+      const ok = !q || li.dataset.search.includes(q);
+      li.hidden = !ok;
+      if (ok) shown++;
+    });
+    app.querySelector(".lib-empty").hidden = shown > 0;
+  });
 
   function moveEx(i, dir) {
     const list = ui.draft.exercises;
@@ -1460,11 +1599,11 @@
 
   function go(tab) {
     if (tab === ui.tab && state.profile) {
-      if (ui.sub === "routines") { ui.sub = null; render(true); }
+      if (ui.sub === "routines" || (ui.sub === "library" && !ui.libPick)) { ui.sub = null; render(true); }
       return;
     }
-    if (ui.sub === "editor" && !confirm("¿Salir sin guardar los cambios de la rutina?")) return;
-    if (ui.sub) { ui.sub = null; ui.draft = null; }
+    if ((ui.sub === "editor" || ui.libPick) && !confirm("¿Salir sin guardar los cambios de la rutina?")) return;
+    if (ui.sub) { ui.sub = null; ui.draft = null; ui.libPick = false; }
     ui.tab = tab;
     window.scrollTo({ top: 0 });
     render(true);
@@ -1572,6 +1711,7 @@
   const ACTIONS = {
     ...TIMER_ACTIONS,
     ...ROUTINE_ACTIONS,
+    ...LIBRARY_ACTIONS,
     go: (el) => go(el.dataset.tab),
     start: () => {
       if (!sessionLive()) { session = null; ui.previewIndex = 0; startSession(0); }

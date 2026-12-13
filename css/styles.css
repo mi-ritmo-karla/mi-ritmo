@@ -634,3 +634,48 @@ select.input { appearance: none; -webkit-appearance: none; padding-right: 40px;
 .opts.week .opt[aria-checked="true"] { background: var(--morado); border-color: var(--morado); }
 .opts.week .opt[aria-checked="true"] strong, .opts.week .opt[aria-checked="true"] small { color: #fff; }
 .week-count { font-weight: 700; margin: 14px 2px 0; }
+
+/* ---------- Biblioteca de ejercicios ---------- */
+.lib-search { margin-bottom: 12px; }
+.filters {
+  display: flex; gap: 8px; overflow-x: auto; margin: 0 -20px 14px; padding: 2px 20px 6px;
+  scrollbar-width: none;
+}
+.filters::-webkit-scrollbar { display: none; }
+.filter-chip {
+  flex: none; min-height: 42px; padding: 0 14px; border-radius: 99px;
+  border: 2px solid var(--lila-medio); background: #fff; color: var(--texto);
+  font-weight: 600; font-size: .92rem;
+}
+.filter-chip[aria-pressed="true"] { background: var(--morado); border-color: var(--morado); color: #fff; }
+.lib-item { gap: 10px; }
+.lib-item[hidden] { display: none; }
+.lib-open {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px;
+  background: none; border: 0; padding: 0; text-align: left; color: inherit; font: inherit;
+}
+.lib-open .ex-info { flex: 1; min-width: 0; color: var(--texto); }
+.lib-list { margin-top: 0; }
+.lib-open strong { display: block; }
+.lib-open .ex-info > span { color: var(--texto-suave); font-size: .88rem; }
+.lib-item .btn.round.small { width: 44px; min-height: 44px; font-size: 1.5rem; flex: none; }
+.small-print { font-size: .85rem; margin: 4px 6px 20px; }
+
+/* Ficha de un ejercicio */
+.ex-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: -6px 0 14px; }
+.ex-tags span {
+  font-size: .8rem; font-weight: 600; padding: 4px 10px; border-radius: 99px;
+  background: #F4F0FF; color: var(--texto);
+}
+.figure-stage.ficha { max-width: 260px; margin: 0 auto 14px; }
+.ficha-h { font-family: var(--titulos); font-size: 1.1rem; margin: 18px 0 8px; color: var(--texto); }
+.ficha-steps, .ficha-errors { margin: 0; padding-left: 22px; }
+.ficha-steps li, .ficha-errors li { margin-bottom: 6px; line-height: 1.45; }
+.ficha-errors li::marker { content: "✕  "; color: var(--coral); font-weight: 700; }
+.ficha-links { display: flex; flex-direction: column; gap: 8px; }
+.ficha-links .btn { justify-content: flex-start; text-align: left; line-height: 1.2; padding-top: 8px; padding-bottom: 8px; }
+.text-link {
+  display: inline; background: none; border: 0; padding: 0; margin-left: 4px;
+  color: var(--morado); font-weight: 700; font-size: inherit;
+  text-decoration: underline; text-underline-offset: 3px;
+}
