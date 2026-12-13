@@ -60,6 +60,7 @@
     routines: [],
     plan: null,          // plan semanal generado con la encuesta
     dayChoice: null,     // rutina elegida a mano para hoy: { date, routineId }
+    progress: { values: {}, swaps: {} }, // lo que se ajustó con "fácil / adecuada / difícil"
     activeRoutineId: null,
     habits: defaultHabits(),
     days: {},      // "AAAA-MM-DD": { water, steps, sleep, habitsDone: [ids] }
@@ -95,6 +96,7 @@
       if (Array.isArray(data.history)) state.history = data.history;
       if (data.plan && Array.isArray(data.plan.sessions)) state.plan = data.plan;
       if (data.dayChoice) state.dayChoice = data.dayChoice;
+      if (data.progress && data.progress.values && data.progress.swaps) state.progress = data.progress;
       state.activeRoutineId = state.routines.some((r) => r.id === data.activeRoutineId)
         ? data.activeRoutineId : (state.routines[0] ? state.routines[0].id : null);
     } catch (e) {
@@ -113,6 +115,7 @@
         activeRoutineId: state.activeRoutineId,
         plan: state.plan,
         dayChoice: state.dayChoice,
+        progress: state.progress,
         habits: state.habits,
         days: state.days,
         history: state.history,
@@ -895,7 +898,7 @@
     state.history.push({ date: dateKey(), routineId: r.id, routineName: r.name, seconds });
     session.phase = "done";
     session.running = false;
-    session.result = { seconds, count: r.exercises.length, name: r.name };
+    session.result = { seconds, count: new Set(r.exercises.map((e) => e.libId || e.anim || e.name)).size, name: r.name, routineId: r.id, histIdx: state.history.length - 1, feel: null };
     stopTicker();
     keepAwake(false);
     SOUND.finish();
@@ -1110,6 +1113,7 @@
         </div>
         <p class="how-to"><b>Cómo se hace:</b> ${esc(libOf(shown) ? libOf(shown).tip : "Hazlo a tu ritmo, con movimientos controlados y sin dolor.")}
           ${libOf(shown) ? `<button type="button" class="text-link" data-action="ex-info" data-id="${libOf(shown).id}">Ver ficha completa</button>` : ""}</p>
+        ${s && !resting && easierOf(ex) ? `<button type="button" class="easier-btn" data-action="ex-easier">⬇️ Muy difícil: cambiar a ${esc(easierOf(ex).name)}</button>` : ""}
         <div class="timer-controls">${controls}</div>
       </article>
 
@@ -1150,11 +1154,193 @@
       </article>
       <div class="grid-2">
         <article class="card stat-tile" style="--i:1"><div class="emoji">⏱️</div><div class="big-num">${mins ? `${mins}<small> min${secs ? ` ${secs} s` : ""}</small>` : `${secs}<small> s</small>`}</div><p>de tiempo activo</p></article>
-        <article class="card stat-tile" style="--i:2"><div class="emoji">💪</div><div class="big-num">${res.count}</div><p>ejercicios</p></article>
+        <article class="card stat-tile" style="--i:2"><div class="emoji">💪</div><div class="big-num">${res.count}</div><p>${res.count === 1 ? "ejercicio" : "ejercicios"}</p></article>
       </div>
+      ${feedbackHtml(res)}
       <button class="btn coral block" data-action="session-close" data-tab="progreso" style="margin-top:16px">Ver mi progreso</button>
       <button class="btn suave block" data-action="session-close" data-tab="hoy" style="margin-top:10px">Volver a Hoy</button>`;
   }
+
+  /* =========================================================
+     Progresión (etapa D)
+     Al terminar, la persona cuenta cómo se sintió la sesión y
+     el plan se ajusta de a poco (ACSM: progresión gradual):
+     · Fácil: +1 repetición o +5 s. En el tope, pasa a la versión más difícil.
+     · Adecuada: se mantiene. Tres seguidas en la misma rutina: +1 repetición o +5 s.
+     · Difícil: −2 repeticiones o −5 s. En el mínimo, pasa a la versión más fácil.
+     Calentamiento y estiramientos no cambian.
+     ========================================================= */
+  const FEELS = [
+    { v: "facil", emoji: "😌", label: "Fácil" },
+    { v: "adecuada", emoji: "🙂", label: "Adecuada" },
+    { v: "dificil", emoji: "😮‍💨", label: "Difícil" },
+  ];
+
+  const adjustable = (e) => {
+    if (["Calentamiento", "Vuelta a la calma"].includes(e.section)) return false;
+    const lib = libOf(e);
+    return !(lib && ["calentamiento", "estiramiento"].includes(lib.cat));
+  };
+  const keyOf = (e) => e.libId || e.anim || e.name;
+
+  function limitsOf(e) {
+    const lib = libOf(e);
+    const base = lib && lib.type === e.type ? lib.value : e.value;
+    return e.type === "reps"
+      ? { min: Math.min(6, base), max: Math.min(25, Math.max(15, base + 5)), up: 1, down: 2 }
+      : { min: Math.min(15, base), max: Math.min(90, Math.max(60, base * 2)), up: 5, down: 5 };
+  }
+
+  const valTxt = (e, v = e.value) => (e.type === "reps" ? `${v} rep.` : `${v} s`) + (libOf(e) && libOf(e).perSide ? " por lado" : "");
+
+  // Cambia todas las veces que aparece un ejercicio en la rutina (por ejemplo, en cada vuelta)
+  function swapIn(r, key, lib, value) {
+    r.exercises.forEach((e) => {
+      if (keyOf(e) !== key) return;
+      Object.assign(e, { name: lib.name, anim: lib.id, libId: lib.id, type: lib.type, value });
+    });
+  }
+  function setValue(r, key, value) { r.exercises.forEach((e) => { if (keyOf(e) === key) e.value = value; }); }
+
+  // Lo aprendido se recuerda aunque el plan se vuelva a armar
+  function rememberSwap(from, to) {
+    state.progress.swaps[from] = to;
+    delete state.progress.swaps[to];
+  }
+
+  function adjustRoutine(r, feel, streak) {
+    const sv = state.profile && state.profile.survey;
+    const changes = [];
+    const seen = new Set();
+    r.exercises.forEach((e) => {
+      const key = keyOf(e);
+      if (seen.has(key) || !adjustable(e)) return;
+      seen.add(key);
+      const lib = libOf(e);
+      const lim = limitsOf(e);
+      const v = e.value;
+      if (feel === "facil" || (feel === "adecuada" && streak)) {
+        if (v + lim.up <= lim.max) {
+          setValue(r, key, v + lim.up);
+          changes.push(`${e.name}: ${valTxt(e, v)} → ${valTxt(e, v + lim.up)}`);
+        } else if (feel === "facil" && lib && lib.harder) {
+          const h = Exercises.get(lib.harder);
+          if (Plan.canUse(h, sv, true)) {
+            const nv = h.type === "reps" ? Math.max(6, h.value - 2) : h.value;
+            swapIn(r, key, h, nv);
+            rememberSwap(lib.id, h.id);
+            changes.push(`⬆️ ${lib.name} → ${h.name} (${valTxt({ ...e, type: h.type, libId: h.id }, nv)})`);
+          }
+        }
+      } else if (feel === "dificil") {
+        if (v - lim.down >= lim.min) {
+          setValue(r, key, v - lim.down);
+          changes.push(`${e.name}: ${valTxt(e, v)} → ${valTxt(e, v - lim.down)}`);
+        } else if (lib && lib.easier && Plan.canUse(Exercises.get(lib.easier), sv)) {
+          const ez = Exercises.get(lib.easier);
+          swapIn(r, key, ez, ez.value);
+          rememberSwap(lib.id, ez.id);
+          changes.push(`⬇️ ${lib.name} → ${ez.name} (${valTxt({ ...e, type: ez.type, libId: ez.id }, ez.value)})`);
+        } else if (v > lim.min) {
+          setValue(r, key, lim.min);
+          changes.push(`${e.name}: ${valTxt(e, v)} → ${valTxt(e, lim.min)}`);
+        }
+      }
+    });
+    // Guarda los valores nuevos de cada ejercicio para cuando el plan se rehaga
+    r.exercises.forEach((e) => { if (adjustable(e) && e.libId) state.progress.values[e.libId] = e.value; });
+    return changes;
+  }
+
+  // Aplica lo aprendido a un ejercicio de un plan recién armado
+  function applyProgress(e) {
+    let id = e.libId;
+    for (let i = 0; i < 6 && state.progress.swaps[id]; i++) id = state.progress.swaps[id];
+    const lib = Exercises.get(id);
+    if (lib && id !== e.libId) Object.assign(e, { name: lib.name, anim: lib.id, libId: lib.id, type: lib.type, value: lib.value });
+    const v = state.progress.values[e.libId];
+    if (adjustable(e) && Number.isFinite(v)) e.value = v;
+    return e;
+  }
+
+  function rateSession(feel) {
+    const res = session && session.result;
+    if (!res) return;
+    const r = routineById(res.routineId);
+    // Si cambia de opinión, primero se deshace el ajuste anterior
+    if (res.undo) undoRating(true);
+    if (!r) { res.feel = feel; render(); return; }
+    res.undo = { exercises: JSON.parse(JSON.stringify(r.exercises)), progress: JSON.parse(JSON.stringify(state.progress)) };
+    const h = state.history[res.histIdx];
+    if (h) h.feel = feel;
+    // Tres "adecuada" seguidas en esta rutina: un pasito más
+    const lastFeels = state.history.filter((x) => x.routineId === r.id && x.feel).slice(-3).map((x) => x.feel);
+    const streak = feel === "adecuada" && lastFeels.length === 3 && lastFeels.every((f) => f === "adecuada");
+    res.feel = feel;
+    res.streak = streak;
+    res.changes = adjustRoutine(r, feel, streak);
+    render();
+  }
+
+  function undoRating(silent) {
+    const res = session && session.result;
+    if (!res || !res.undo) return;
+    const r = routineById(res.routineId);
+    if (r) r.exercises = res.undo.exercises;
+    state.progress = res.undo.progress;
+    const h = state.history[res.histIdx];
+    if (h) delete h.feel;
+    res.undo = null; res.feel = null; res.changes = null; res.streak = false;
+    if (!silent) { render(); toast("Listo: dejamos la rutina como estaba"); }
+  }
+
+  function feedbackHtml(res) {
+    const buttons = `<div class="feel-opts" role="radiogroup" aria-label="¿Cómo te pareció la sesión?">${FEELS.map((f) =>
+      `<button type="button" role="radio" aria-checked="${res.feel === f.v}" data-action="rate" data-v="${f.v}"><span>${f.emoji}</span>${f.label}</button>`).join("")}</div>`;
+    let body = "";
+    if (res.feel) {
+      const ch = res.changes || [];
+      const list = ch.length ? `<ul class="changes">${ch.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : "";
+      const msg = {
+        facil: ch.length ? "¡Bien! La próxima vez subimos un poquito:" : "¡Bien! Ya estás en el tope de esta rutina. Mantenerla también es avanzar 💜",
+        adecuada: res.streak && ch.length ? "Llevas 3 sesiones en el punto justo: subimos un poquito." : "¡Perfecto! Ese es el punto justo. Mantenemos tu rutina.",
+        dificil: ch.length ? "Gracias por contarnos 💜 Bajamos un poco para que la próxima se sienta mejor:" : "Gracias por contarnos 💜 Ya está en su versión más suave. Puedes tomarte más descanso entre ejercicios.",
+      }[res.feel];
+      body = `<p class="feel-msg">${msg}</p>${list}
+        ${res.feel === "dificil" ? '<p class="muted">Si algo te dolió, detente y, si sigue, consulta a un profesional de salud.</p>' : ""}
+        ${ch.length ? '<button type="button" class="text-link" data-action="rate-undo">Deshacer este cambio</button>' : ""}`;
+    }
+    return `<article class="card feel-card" style="--i:3">
+      <h2>¿Cómo te pareció la sesión?</h2>
+      <p class="muted" style="margin-bottom:12px">Con tu respuesta ajustamos tu rutina de a poco.</p>
+      ${buttons}${body}</article>`;
+  }
+
+  // Durante la sesión: cambiar el ejercicio actual por su versión más fácil
+  function easierOf(e) {
+    const lib = libOf(e);
+    const ez = lib && lib.easier && Exercises.get(lib.easier);
+    return ez && Plan.canUse(ez, state.profile && state.profile.survey) ? ez : null;
+  }
+
+  const PROGRESS_ACTIONS = {
+    rate: (el) => rateSession(el.dataset.v),
+    "rate-undo": () => undoRating(false),
+    "ex-easier": () => {
+      if (!sessionLive() || session.phase !== "work") return;
+      const r = sessionRoutine();
+      const e = r.exercises[session.index];
+      const ez = easierOf(e);
+      if (!ez) return;
+      const from = libOf(e);
+      swapIn(r, keyOf(e), ez, ez.value);
+      rememberSwap(from.id, ez.id);
+      state.progress.values[ez.id] = ez.value;
+      beginExercise(session.index, Date.now());
+      render();
+      toast(`Cambiaste a: ${ez.name}. Queda así para la próxima vez.`);
+    },
+  };
 
   /* =========================================================
      Plan semanal (etapa C)
@@ -1176,7 +1362,7 @@
       if (!byTitle[s.title]) {
         const routine = {
           id: uid(), name: s.title, description: "Parte de mi plan semanal", rest: REST_SECONDS, plan: true,
-          exercises: s.exercises.map((e) => ({ id: uid(), name: e.name, type: e.type, value: e.value, anim: e.anim, libId: e.libId, section: e.section, rest: e.rest })),
+          exercises: s.exercises.map((e) => applyProgress({ id: uid(), name: e.name, type: e.type, value: e.value, anim: e.anim, libId: e.libId, section: e.section, rest: e.rest })),
         };
         state.routines.unshift(routine);
         byTitle[s.title] = routine.id;
@@ -1347,6 +1533,11 @@
         ${areas.length ? `<li>Sumamos ejercicios para las zonas que elegiste: ${listTxt(areas)}.</li>` : ""}
         ${sv.age >= 65 ? "<li>Desde los 65 años la OMS recomienda sumar <b>equilibrio</b>: lo incluimos en cada sesión.</li>" : ""}
       </ul>`)}
+      ${block(i++, "📈", "Cómo avanza tu plan", `<p>Al terminar cada sesión te preguntamos si fue <b>fácil, adecuada o difícil</b>, y ajustamos de a poco, como recomienda el ACSM:</p><ul>
+        <li><b>Fácil:</b> una repetición más o 5 segundos más. Cuando llegas al tope, pasas a la versión más difícil.</li>
+        <li><b>Adecuada:</b> se mantiene. Después de 3 sesiones así, subimos un poquito.</li>
+        <li><b>Difícil:</b> bajamos un poco o pasamos a la versión más fácil.</li></ul>
+        <p>Durante la sesión también puedes cambiar un ejercicio por su versión más fácil.</p>`)}
       ${spot ? block(i++, "🎯", "Sobre bajar en una sola zona", `<p>El cuerpo no pierde grasa solo en la zona que se ejercita: la usa de forma general. Los estudios muestran que entrenar solo el abdomen, por ejemplo, no cambia mucho esa zona por sí solo. Por eso el plan trabaja <b>todo el cuerpo</b> y te invita a moverte durante la semana.</p>`) : ""}
       ${(sv.healthRisks || []).length ? block(i++, "🩺", "Tu salud primero", `<p>Respondiste "Sí" en alguna pregunta de salud. Te recomendamos conversar con un profesional de salud antes de subir la intensidad. El plan empieza de forma suave.</p>`) : ""}
       <article class="card why" style="--i:${i++}">
@@ -1971,6 +2162,7 @@
     ...TIMER_ACTIONS,
     ...ROUTINE_ACTIONS,
     ...LIBRARY_ACTIONS,
+    ...PROGRESS_ACTIONS,
     go: (el) => go(el.dataset.tab),
     start: () => {
       if (!sessionLive()) { session = null; ui.previewIndex = 0; startSession(0); }

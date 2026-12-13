@@ -725,3 +725,21 @@ button.plan-day { cursor: pointer; }
 .card.why ul { margin: 0; padding-left: 20px; }
 .card.why li { margin-bottom: 8px; line-height: 1.45; }
 .sources a { color: var(--morado); font-weight: 600; text-underline-offset: 3px; overflow-wrap: anywhere; }
+
+/* ---------- Progresión: ¿cómo te pareció? ---------- */
+.feel-opts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.feel-opts button {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  min-height: 84px; padding: 10px 4px; border-radius: 20px;
+  border: 2px solid var(--lila-medio); background: #fff; color: var(--texto); font-weight: 700; font-size: .95rem;
+}
+.feel-opts button span { font-size: 1.9rem; line-height: 1; }
+.feel-opts button[aria-checked="true"] { background: var(--morado); border-color: var(--morado); color: #fff; }
+.feel-msg { font-weight: 700; margin: 16px 0 8px; }
+.changes { margin: 0 0 10px; padding-left: 20px; }
+.changes li { margin-bottom: 6px; line-height: 1.4; }
+.easier-btn {
+  display: block; width: 100%; margin: -4px 0 14px; padding: 10px 12px; border-radius: 16px;
+  border: 2px dashed var(--lila-medio); background: #FBFAFF; color: var(--morado);
+  font-weight: 700; font-size: .92rem; line-height: 1.3;
+}

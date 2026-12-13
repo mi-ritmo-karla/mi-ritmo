@@ -213,5 +213,11 @@
     return { sessions, profile: P, areas };
   }
 
-  window.Plan = { build, KINDS, DAY_NAMES, secondsOf };
+  // ¿Sirve este ejercicio para esta persona? (equipamiento y saltos; con "gentle", además sin molestias marcadas)
+  function canUse(lib, sv, gentle) {
+    const P = profileOf(sv || {});
+    return allowed(lib, P) && !(gentle && hurts(lib, P));
+  }
+
+  window.Plan = { build, KINDS, DAY_NAMES, secondsOf, canUse };
 })();
