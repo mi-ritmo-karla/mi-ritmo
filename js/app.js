@@ -236,10 +236,15 @@
           <button type="button" class="btn suave block" data-action="weight-toggle" style="margin-top:10px">${state.weight && state.weight.hidden ? "⚖️ Mostrar peso en Progreso" : "⚖️ Ocultar peso en Progreso"}</button>
         </div>
         <div class="card">
+          <h2>🤝 Mi grupo</h2>
+          <p class="muted">${group ? `Estás en "${esc(group.name)}".` : "Entrena con tu pareja, amigos o familia."}</p>
+          <button type="button" class="btn suave block" data-action="group-open" style="margin-top:14px">Abrir mi grupo</button>
+        </div>
+        <div class="card">
           ${isInstalled() ? '<p class="muted" style="margin-bottom:14px">✅ Mi Ritmo está instalada en este dispositivo.</p>'
             : '<button type="button" class="btn morado block" data-action="install" style="margin-bottom:16px">📲 Instalar en este celular</button>'}
           <h2>Tus datos</h2>
-          <p class="muted">Se guardan solo en este dispositivo. Nadie más puede verlos.</p>
+          <p class="muted">Se guardan solo en este dispositivo. Nadie más puede verlos.${group ? " Si estás en un grupo, ahí se comparte solo lo que se explica en Mi grupo." : ""}</p>
           <button type="button" class="btn peligro block" data-action="reset-all" style="margin-top:14px">Borrar todos mis datos</button>
         </div>
       </section>`;
@@ -709,6 +714,7 @@
   });
 
   function viewHoy() {
+    if (ui.sub === "group") return viewGroup();
     const p = state.profile;
     const d = today();
     const r = activeRoutine();
@@ -773,6 +779,7 @@
           <button class="btn suave small" data-action="log-sleep">Anotar</button>
         </article>
       </div>
+      ${groupCardHtml()}
       ${installCardHtml()}`;
   }
 
@@ -2309,6 +2316,315 @@
   }
 
   /* =========================================================
+     Modo grupo (con servidor): entrar con el correo y armar el grupo
+     Lo demás de la app sigue guardado solo en el celular.
+     ========================================================= */
+  const GROUP_KEY = "miRitmo.grupo";      // copia del grupo para mostrarlo sin esperar al servidor
+  const JOIN_KEY = "miRitmo.unirse";      // código de una invitación recibida por enlace
+  const GROUP_HIDE_KEY = "miRitmo.grupoOculto";
+  const GROUP_MAX = 5;
+
+  function readLocal(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+  function writeLocal(key, v) { try { if (v == null) localStorage.removeItem(key); else localStorage.setItem(key, v); } catch (e) { /* nada */ } }
+
+  let group = null;
+  try { group = JSON.parse(readLocal(GROUP_KEY) || "null"); } catch (e) { group = null; }
+  let pendingJoin = readLocal(JOIN_KEY) || "";
+
+  // Invitación: https://…/mi-ritmo/?unirse=ABC123
+  (function readInvite() {
+    const code = new URLSearchParams(location.search).get("unirse");
+    if (!code) return;
+    if (/^[A-Za-z0-9]{6}$/.test(code)) { pendingJoin = code.toUpperCase(); writeLocal(JOIN_KEY, pendingJoin); }
+    history.replaceState(null, "", location.pathname);
+  })();
+
+  function saveGroup(g) {
+    group = g;
+    writeLocal(GROUP_KEY, g ? JSON.stringify(g) : null);
+  }
+
+  ui.grp = { step: "email", email: "", busy: false, msg: "", loaded: false };
+
+  // Trae el grupo del servidor y vuelve a dibujar
+  async function refreshGroup(quiet) {
+    if (!Cloud.hasSession()) { saveGroup(null); ui.grp.loaded = true; return; }
+    try {
+      const g = await Cloud.myGroup();
+      saveGroup(g);
+      ui.grp.msg = "";
+      if (g && pendingJoin === g.code) { pendingJoin = ""; writeLocal(JOIN_KEY, null); }
+    } catch (e) {
+      if (!quiet) ui.grp.msg = e.message;
+      if (/sesión terminó/.test(e.message)) { await Cloud.signOut(); saveGroup(null); }
+    }
+    ui.grp.loaded = true;
+    if (!ui.survey && ui.tab === "hoy" && !sessionLive()) render();
+  }
+
+  function openGroup() {
+    closeSheet();
+    ui.tab = "hoy";
+    ui.sub = "group";
+    ui.grp.msg = "";
+    ui.grp.loaded = !Cloud.hasSession();
+    window.scrollTo({ top: 0 });
+    render(true);
+    if (Cloud.hasSession()) refreshGroup();
+  }
+
+  async function groupBusy(task) {
+    if (ui.grp.busy) return;
+    ui.grp.busy = true; ui.grp.msg = ""; render();
+    try { await task(); } catch (e) { ui.grp.msg = e.message; }
+    ui.grp.busy = false;
+    render();
+  }
+
+  const avatarColors = ["var(--coral)", "var(--amarillo)", "var(--celeste)", "var(--rosado)", "var(--lila-medio)"];
+  function avatarHtml(name, i) {
+    return `<span class="grp-avatar" style="background:${avatarColors[i % avatarColors.length]}" aria-hidden="true">${esc((name || "?").trim().charAt(0).toUpperCase())}</span>`;
+  }
+
+  function inviteText() {
+    return `¡Entrenemos juntos en Mi Ritmo! 💪 Únete a mi grupo "${group.name}" con este enlace: ${Cloud.APP_URL}?unirse=${group.code} (código ${group.code})`;
+  }
+
+  function groupCardHtml() {
+    if (group) {
+      return `
+        <article class="card accent grp-card" style="--i:3;--acento:var(--morado)">
+          <div class="card-row">
+            <div style="min-width:0"><h2>🤝 ${esc(group.name)}</h2>
+              <p class="muted">${group.members.length} de ${GROUP_MAX} personas</p></div>
+            <div class="grp-avatars">${group.members.map((m, i) => avatarHtml(m.name, i)).join("")}</div>
+          </div>
+          <button class="btn suave block" data-action="group-open" style="margin-top:12px">Ver mi grupo</button>
+        </article>`;
+    }
+    if (pendingJoin) {
+      return `
+        <article class="card accent grp-card" style="--i:3;--acento:var(--rosado)">
+          <h2>💜 Te invitaron a un grupo</h2>
+          <p class="muted">Entrena con otras personas y anímense entre todos.</p>
+          <button class="btn rosado block" data-action="group-open" style="margin-top:12px">Ver invitación</button>
+        </article>`;
+    }
+    if (readLocal(GROUP_HIDE_KEY) === "1") return "";
+    return `
+      <article class="card accent grp-card" style="--i:3;--acento:var(--morado)">
+        <h2>🤝 Entrena en grupo</h2>
+        <p class="muted">Invita a tu pareja, amigos o familia (hasta ${GROUP_MAX} personas) y vean qué días entrenan juntos.</p>
+        <div class="sheet-actions" style="margin-top:12px">
+          <button class="btn suave small" data-action="group-hide">Ahora no</button>
+          <button class="btn morado small" data-action="group-open">Conocer</button>
+        </div>
+      </article>`;
+  }
+
+  const SHARED_INFO = `
+    <ul class="grp-share">
+      <li><b>Se comparte:</b> el nombre que elijas, los días que entrenas, los ejercicios de tu plan y si ya entrenaste hoy.</li>
+      <li><b>Nunca se comparte:</b> tus respuestas de salud, peso, ánimo, molestias ni hábitos.</li>
+      <li>Tu correo solo sirve para entrar. Las demás personas no lo ven.</li>
+    </ul>`;
+
+  function viewGroup() {
+    const g = ui.grp;
+    const busy = g.busy ? "disabled" : "";
+    const msg = g.msg ? `<p class="grp-msg" role="alert">${esc(g.msg)}</p>` : "";
+    const head = (title, sub) => `
+      <header class="screen-head">
+        <button class="icon-btn" data-action="group-close" aria-label="Volver">${ICON.back}</button>
+        <div style="flex:1;min-width:0"><h1 class="screen-title">${title}</h1><p class="screen-sub">${sub}</p></div>
+      </header>`;
+
+    // 1) Entrar con el correo
+    if (!Cloud.hasSession()) {
+      if (g.step === "code") {
+        return `${head("Revisa tu correo", "Te enviamos un código para entrar")}
+          <form class="card" data-group-form="code" autocomplete="off" style="--i:0">
+            <p style="margin:0 0 6px">Lo enviamos a <b>${esc(g.email)}</b> desde <b>Mi Ritmo</b>.</p>
+            <p class="muted" style="margin:0 0 14px">Si no lo ves en unos minutos, revisa <b>Spam</b> o <b>Promociones</b>.</p>
+            <label class="field"><span>Código</span>
+              <input class="input big-input grp-otp" name="token" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required placeholder="123456">
+            </label>
+            ${msg}
+            <button class="btn coral block" type="submit" ${busy}>${g.busy ? "Revisando…" : "Entrar"}</button>
+            <div class="grp-links">
+              <button type="button" class="text-link" data-action="group-resend" ${busy}>Enviar otro código</button>
+              <button type="button" class="text-link" data-action="group-email" ${busy}>Usar otro correo</button>
+            </div>
+          </form>`;
+      }
+      return `${head(pendingJoin ? "Te invitaron a un grupo" : "Entrena en grupo", `Con tu pareja, amigos o familia · hasta ${GROUP_MAX} personas`)}
+        <article class="card why" style="--i:0">
+          <p>🤝 Vean qué días entrenan juntos y qué ejercicios tienen en común, y anímense entre todos.</p>
+          ${SHARED_INFO}
+        </article>
+        <form class="card" data-group-form="email" style="--i:1">
+          <label class="field"><span>Tu correo</span>
+            <input class="input" name="email" type="email" inputmode="email" autocomplete="email" required maxlength="120" value="${esc(g.email)}" placeholder="tucorreo@ejemplo.com">
+            <small>Te mandamos un código para entrar. Sin contraseña.</small>
+          </label>
+          ${msg}
+          <button class="btn coral block" type="submit" ${busy}>${g.busy ? "Enviando…" : "Enviarme un código"}</button>
+        </form>`;
+    }
+
+    // Esperando al servidor la primera vez
+    if (!group && !g.loaded) {
+      return `${head("Mi grupo", "Cargando…")}<article class="card" style="--i:0"><p class="muted">Conectando con tu grupo…</p></article>`;
+    }
+
+    // 2) Con sesión pero sin grupo: unirse o crear uno
+    if (!group) {
+      return `${head("Mi grupo", "Únete a un grupo o crea el tuyo")}
+        ${msg ? `<article class="card" style="--i:0">${msg}<button class="btn suave block" data-action="group-retry">Reintentar</button></article>` : ""}
+        <form class="card" data-group-form="join" autocomplete="off" style="--i:0">
+          <h2>🔑 Unirme a un grupo</h2>
+          <label class="field" style="margin-top:12px"><span>Código de invitación</span>
+            <input class="input big-input grp-code-input" name="code" maxlength="6" required pattern="[A-Za-z0-9]{6}" value="${esc(pendingJoin)}" placeholder="ABC123" autocapitalize="characters">
+          </label>
+          <label class="field"><span>¿Cómo te verán en el grupo?</span>
+            <input class="input" name="name" maxlength="30" required value="${esc(state.profile.name)}">
+          </label>
+          <button class="btn ${pendingJoin ? "coral" : "amarillo"} block" type="submit" ${busy}>Unirme</button>
+        </form>
+        <form class="card" data-group-form="create" autocomplete="off" style="--i:1">
+          <h2>✨ Crear un grupo</h2>
+          <label class="field" style="margin-top:12px"><span>Nombre del grupo</span>
+            <input class="input" name="group" maxlength="40" required placeholder="Ej: Los del parque">
+          </label>
+          <label class="field"><span>¿Cómo te verán en el grupo?</span>
+            <input class="input" name="name" maxlength="30" required value="${esc(state.profile.name)}">
+          </label>
+          <button class="btn ${pendingJoin ? "suave" : "coral"} block" type="submit" ${busy}>Crear grupo</button>
+        </form>
+        ${groupAccountHtml(busy)}`;
+    }
+
+    // 3) En un grupo
+    const me = group.members.find((m) => m.me);
+    const full = group.members.length >= GROUP_MAX;
+    return `${head(`🤝 ${esc(group.name)}`, `${group.members.length} de ${GROUP_MAX} personas`)}
+      ${msg ? `<article class="card" style="--i:0">${msg}</article>` : ""}
+      <article class="card" style="--i:0">
+        <h2>Integrantes</h2>
+        <ul class="grp-members">
+          ${group.members.map((m, i) => `<li>${avatarHtml(m.name, i)}<span>${esc(m.name)}${m.me ? ' <small>(tú)</small>' : ""}</span></li>`).join("")}
+        </ul>
+      </article>
+      ${full ? "" : `
+      <article class="card" style="--i:1">
+        <h2>Invitar</h2>
+        <p class="muted">Manda el enlace o el código. Caben ${GROUP_MAX - group.members.length} ${GROUP_MAX - group.members.length === 1 ? "persona más" : "personas más"}.</p>
+        <p class="grp-code" aria-label="Código ${group.code.split("").join(" ")}">${esc(group.code)}</p>
+        <a class="btn coral block" href="https://wa.me/?text=${encodeURIComponent(inviteText())}" target="_blank" rel="noopener">💬 Invitar por WhatsApp</a>
+        <button class="btn suave block" data-action="group-share" style="margin-top:10px">🔗 Compartir enlace</button>
+      </article>`}
+      <form class="card" data-group-form="rename" autocomplete="off" style="--i:2">
+        <label class="field"><span>¿Cómo te ven en el grupo?</span>
+          <input class="input" name="name" maxlength="30" required value="${esc(me ? me.name : state.profile.name)}">
+        </label>
+        <button class="btn suave block" type="submit" ${busy}>Guardar nombre</button>
+      </form>
+      <article class="card why" style="--i:3">
+        <h2>Tu privacidad</h2>
+        ${SHARED_INFO}
+        <button class="btn peligro block" data-action="group-leave" style="margin-top:14px" ${busy}>Salir del grupo</button>
+      </article>
+      ${groupAccountHtml(busy)}`;
+  }
+
+  function groupAccountHtml(busy) {
+    return `
+      <div class="grp-links" style="margin-bottom:24px">
+        <button type="button" class="text-link" data-action="group-signout" ${busy}>Cerrar sesión</button>
+        <button type="button" class="text-link danger" data-action="group-delete" ${busy}>Borrar mi cuenta del grupo</button>
+      </div>`;
+  }
+
+  async function sendGroupCode(email) {
+    await groupBusy(async () => {
+      await Cloud.sendCode(email);
+      ui.grp.email = email;
+      ui.grp.step = "code";
+      toast("📩 Te enviamos un código");
+    });
+  }
+
+  const GROUP_FORMS = {
+    email: (fd) => sendGroupCode(String(fd.get("email")).trim().toLowerCase()),
+    code: (fd) => groupBusy(async () => {
+      await Cloud.verifyCode(ui.grp.email, String(fd.get("token")).replace(/\s/g, ""));
+      ui.grp.step = "email";
+      ui.grp.loaded = false;
+      toast("✅ ¡Listo, entraste!");
+      refreshGroup();
+    }),
+    join: (fd) => groupBusy(async () => {
+      await Cloud.joinGroup(String(fd.get("code")).trim().toUpperCase(), String(fd.get("name")).trim());
+      pendingJoin = ""; writeLocal(JOIN_KEY, null);
+      await refreshGroup();
+      toast("🎉 ¡Te uniste al grupo!");
+    }),
+    create: (fd) => groupBusy(async () => {
+      await Cloud.createGroup(String(fd.get("group")).trim(), String(fd.get("name")).trim());
+      await refreshGroup();
+      toast("🎉 ¡Grupo creado! Ahora invita a alguien");
+    }),
+    rename: (fd) => groupBusy(async () => {
+      await Cloud.rename(String(fd.get("name")).trim());
+      await refreshGroup();
+      toast("Nombre guardado");
+    }),
+  };
+
+  document.addEventListener("submit", (e) => {
+    const kind = e.target.dataset && e.target.dataset.groupForm;
+    if (!kind) return;
+    e.preventDefault();
+    GROUP_FORMS[kind](new FormData(e.target));
+  });
+
+  const GROUP_ACTIONS = {
+    "group-open": openGroup,
+    "group-close": () => { ui.sub = null; render(true); },
+    "group-hide": () => { writeLocal(GROUP_HIDE_KEY, "1"); render(); toast("Puedes abrirlo cuando quieras desde Ajustes ⚙️"); },
+    "group-email": () => { ui.grp.step = "email"; ui.grp.msg = ""; render(); },
+    "group-resend": () => sendGroupCode(ui.grp.email),
+    "group-retry": () => { ui.grp.loaded = false; render(); refreshGroup(); },
+    "group-share": async () => {
+      const text = inviteText();
+      if (navigator.share) {
+        try { await navigator.share({ title: "Mi Ritmo", text }); } catch (e) { /* la persona canceló */ }
+        return;
+      }
+      try { await navigator.clipboard.writeText(text); toast("Enlace copiado 📋"); }
+      catch (e) { toast(`Tu código es ${group.code}`); }
+    },
+    "group-leave": () => {
+      if (!confirm(`¿Salir de "${group.name}"? Se borra lo que compartías con el grupo.`)) return;
+      groupBusy(async () => { await Cloud.leaveGroup(); saveGroup(null); toast("Saliste del grupo"); });
+    },
+    "group-signout": () => groupBusy(async () => {
+      await Cloud.signOut(); saveGroup(null); ui.grp.step = "email";
+      toast("Cerraste sesión. Sigues en tu grupo y puedes volver a entrar.");
+    }),
+    "group-delete": () => {
+      if (!confirm("¿Borrar tu cuenta del grupo? Sales del grupo y se borran tu correo y lo que compartías del servidor. Tus rutinas y tu progreso siguen en este celular.")) return;
+      groupBusy(async () => {
+        await Cloud.deleteAccount(); saveGroup(null); ui.grp.step = "email"; ui.grp.email = "";
+        toast("Tu cuenta del grupo se borró");
+      });
+    },
+  };
+
+  // Al abrir la app, se actualiza el grupo en silencio
+  if (Cloud.hasSession() && navigator.onLine) setTimeout(() => refreshGroup(true), 1500);
+
+  /* =========================================================
      Dibujar y navegar
      ========================================================= */
   const VIEWS = { hoy: viewHoy, rutina: viewRutina, progreso: viewProgreso, habitos: viewHabitos };
@@ -2349,7 +2665,7 @@
 
   function go(tab) {
     if (tab === ui.tab && state.profile) {
-      if (["routines", "plan", "why"].includes(ui.sub) || (ui.sub === "library" && !ui.libPick)) { ui.sub = null; render(true); }
+      if (["routines", "plan", "why", "group"].includes(ui.sub) || (ui.sub === "library" && !ui.libPick)) { ui.sub = null; render(true); }
       return;
     }
     if ((ui.sub === "editor" || ui.libPick) && !confirm("¿Salir sin guardar los cambios de la rutina?")) return;
@@ -2477,6 +2793,7 @@
     ...LIBRARY_ACTIONS,
     ...PROGRESS_ACTIONS,
     ...WELLBEING_ACTIONS,
+    ...GROUP_ACTIONS,
     go: (el) => go(el.dataset.tab),
     start: () => {
       if (!sessionLive()) { session = null; ui.previewIndex = 0; startSession(0); }
@@ -2489,9 +2806,15 @@
     settings: () => openSheet(viewSettings(), null),
     "edit-survey": () => { closeSheet(); openSurvey("edit"); },
     "close-sheet": closeSheet,
-    "reset-all": () => {
+    "reset-all": async () => {
       if (!confirm("¿Borrar TODOS tus datos? Se perderán tus rutinas, hábitos y progreso.")) return;
-      if (!confirm("Esta acción no se puede deshacer. ¿Seguro?")) return;
+      if (!confirm(Cloud.hasSession() ? "Esta acción no se puede deshacer y también te saca de tu grupo. ¿Seguro?" : "Esta acción no se puede deshacer. ¿Seguro?")) return;
+      if (Cloud.hasSession()) {
+        // Sale del grupo y cierra sesión antes de borrar (máximo 5 segundos)
+        await Promise.race([Cloud.leaveGroup().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+        await Cloud.signOut();
+        [GROUP_KEY, JOIN_KEY, GROUP_HIDE_KEY].forEach((k) => writeLocal(k, null));
+      }
       session = null;
       stopTicker();
       state.profile = null; // evita que se vuelva a guardar al recargar

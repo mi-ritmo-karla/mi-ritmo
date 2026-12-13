@@ -4,7 +4,7 @@
    IMPORTANTE: cada vez que se publica un cambio, subir VERSION
    para que los celulares descarguen la versión nueva.
    ========================================================= */
-const VERSION = "mi-ritmo-v14";
+const VERSION = "mi-ritmo-v15";
 
 const ASSETS = [
   "./",
@@ -15,6 +15,8 @@ const ASSETS = [
   "js/exercises.js",
   "js/plan.js",
   "js/app.js",
+  "js/cloud.js",
+  "js/vendor/supabase.js",
   "fonts/inter.woff2",
   "fonts/space-grotesk.woff2",
   "icons/icon.svg",
