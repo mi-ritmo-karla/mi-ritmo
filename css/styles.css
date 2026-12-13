@@ -40,7 +40,6 @@
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-html, body { overflow-x: hidden; max-width: 100%; }
 body {
   margin: 0;
   background: var(--fondo);
@@ -67,6 +66,8 @@ button { cursor: pointer; }
   padding: calc(env(safe-area-inset-top) + 22px) 18px
            calc(var(--alto-menu) + env(safe-area-inset-bottom) + 28px);
   min-height: 100vh;
+  /* Recorta lo que se salga por los lados SIN bloquear el desplazamiento vertical */
+  overflow-x: clip;
 }
 .screen-head {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
