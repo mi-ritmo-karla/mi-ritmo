@@ -220,6 +220,10 @@
           <label class="field"><span>Meta de sueño (horas)</span>
             <input class="input" name="sleep" type="number" inputmode="decimal" min="1" max="14" step="0.5" required value="${esc(p.goals.sleep)}">
           </label>
+          <label class="field"><span>🎵 Mi playlist <small style="display:inline">(opcional)</small></span>
+            <input class="input" name="music" type="url" inputmode="url" maxlength="300" value="${esc(p.music || "")}" placeholder="Pega aquí el enlace de Spotify">
+            <small>En Spotify: abre tu playlist → ⋯ → Compartir → Copiar enlace. Si lo dejas vacío, el botón abre Spotify.</small>
+          </label>
           <div class="sheet-actions">
             <button type="button" class="btn suave" data-action="close-sheet">Cancelar</button>
             <button class="btn coral block" type="submit">Guardar</button>
@@ -1112,6 +1116,7 @@
           ${libOf(shown) ? `<button type="button" class="text-link" data-action="ex-info" data-id="${libOf(shown).id}">Ver ficha completa</button>` : ""}</p>
         ${s && !resting && easierOf(ex) ? `<button type="button" class="easier-btn" data-action="ex-easier">⬇️ Muy difícil: cambiar a ${esc(easierOf(ex).name)}</button>` : ""}
         <div class="timer-controls">${controls}</div>
+        <a class="music-btn" href="${esc(state.profile.music || "https://open.spotify.com/")}" target="_blank" rel="noopener">🎵 ${state.profile.music ? "Mi playlist" : "Abrir Spotify"}</a>
       </article>
 
       <article class="card" style="--i:1">
@@ -2385,6 +2390,15 @@
     toastTimer = setTimeout(() => (t.hidden = true), 2600);
   }
 
+  // Solo se aceptan enlaces de Spotify (por seguridad, nada más se abre desde el botón de música)
+  function musicLink(url) {
+    if (!url) return "";
+    try {
+      const u = new URL(url);
+      return u.protocol === "https:" && /(^|\.)spotify\.com$|(^|\.)spotify\.link$/.test(u.hostname) ? u.href : "";
+    } catch (e) { return ""; }
+  }
+
   function readProfile(fd) {
     return {
       ...state.profile,
@@ -2395,6 +2409,7 @@
         steps: Math.round(Number(fd.get("steps"))),
         sleep: Number(fd.get("sleep")),
       },
+      music: musicLink(String(fd.get("music") || "").trim()),
     };
   }
 
@@ -2539,7 +2554,10 @@
     if (e.target.id !== "profileForm") return;
     e.preventDefault();
     if (!state.profile) return;
-    state.profile = readProfile(new FormData(e.target));
+    const fd = new FormData(e.target);
+    const typed = String(fd.get("music") || "").trim();
+    if (typed && !musicLink(typed)) return toast("Ese enlace no es de Spotify. Revisa que empiece con https://open.spotify.com");
+    state.profile = readProfile(fd);
     closeSheet();
     render();
     toast("Ajustes guardados");

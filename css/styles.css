@@ -787,3 +787,7 @@ button.plan-day { cursor: pointer; }
 .icon-btn.small { width: 44px; height: 44px; }
 .icon-btn.small svg { width: 20px; height: 20px; }
 .sheet:focus { outline: none; }
+.music-btn {
+  display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; min-height: 48px;
+  border-radius: 99px; background: #F4F0FF; color: var(--morado); font-weight: 700; text-decoration: none;
+}
