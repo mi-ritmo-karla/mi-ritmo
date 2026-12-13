@@ -70,12 +70,14 @@
      ========================================================= */
   const STORAGE_KEY = "miRitmo.datos";
   const SESSION_KEY = "miRitmo.sesion";
-  const DATA_VERSION = 1;
+  const DATA_VERSION = 2; // v2: se agrega la encuesta inicial (profile.survey)
   let saveWarned = false;
 
   // Si en el futuro cambia la forma de los datos, aquí se actualizan los guardados antiguos
   function migrate(data) {
     if (!data.version) data.version = 1;
+    // v1 -> v2: no cambia la forma de los datos; la encuesta se pide al abrir la app
+    if (data.version < 2) data.version = 2;
     return data;
   }
 
@@ -175,16 +177,15 @@
   /* =========================================================
      Pantallas
      ========================================================= */
-  function viewWelcome(editing) {
-    const p = state.profile || { name: "", goals: { water: 8, steps: "", sleep: 8, workouts: 3 } };
+  function viewSettings() {
+    const p = state.profile;
     return `
-      <section class="welcome">
-        ${editing ? "" : `<div class="logo card" style="--i:0;padding:0">${ICON.heart}</div>`}
+      <section class="welcome" style="padding:0">
         <header class="screen-head" style="display:block">
-          <h1 class="screen-title">${editing ? "Ajustes" : "¡Hola! Soy Mi Ritmo"}</h1>
-          <p class="screen-sub">${editing ? "Cambia tu nombre y tus metas cuando quieras." : "Cuéntame un poco de ti para armar tus metas."}</p>
+          <h1 class="screen-title">Ajustes</h1>
+          <p class="screen-sub">Cambia tu nombre y tus metas cuando quieras.</p>
         </header>
-        <form class="card" id="profileForm" style="--i:1" autocomplete="off">
+        <form class="card" id="profileForm" autocomplete="off">
           <label class="field"><span>¿Cómo te llamas?</span>
             <input class="input" name="name" required maxlength="30" value="${esc(p.name)}" placeholder="Tu nombre">
           </label>
@@ -192,29 +193,448 @@
             <input class="input" name="water" type="number" inputmode="numeric" min="1" max="30" required value="${esc(p.goals.water)}">
           </label>
           <label class="field"><span>Meta de pasos al día</span>
-            <input class="input" name="steps" type="number" inputmode="numeric" min="100" max="100000" step="100" required value="${esc(p.goals.steps)}" placeholder="Ej: 8000">
+            <input class="input" name="steps" type="number" inputmode="numeric" min="100" max="100000" step="100" required value="${esc(p.goals.steps)}" placeholder="Ej: 7000">
           </label>
           <label class="field"><span>Meta de sueño (horas)</span>
             <input class="input" name="sleep" type="number" inputmode="decimal" min="1" max="14" step="0.5" required value="${esc(p.goals.sleep)}">
           </label>
-          <label class="field"><span>Entrenamientos por semana</span>
-            <input class="input" name="workouts" type="number" inputmode="numeric" min="1" max="7" required value="${esc(p.goals.workouts)}">
-          </label>
           <div class="sheet-actions">
-            ${editing ? '<button type="button" class="btn suave" data-action="close-sheet">Cancelar</button>' : ""}
-            <button class="btn coral ${editing ? "" : "pulse"} block" type="submit">${editing ? "Guardar" : "¡Empezar!"}</button>
+            <button type="button" class="btn suave" data-action="close-sheet">Cancelar</button>
+            <button class="btn coral block" type="submit">Guardar</button>
           </div>
         </form>
-        ${editing ? `
-        <div class="card" style="--i:2">
+        <div class="card">
+          <h2>Tu plan</h2>
+          <p class="muted">Objetivo, nivel, días por semana, salud y más.</p>
+          <button type="button" class="btn amarillo block" data-action="edit-survey" style="margin-top:14px">✏️ Editar mis respuestas</button>
+        </div>
+        <div class="card">
           ${isInstalled() ? '<p class="muted" style="margin-bottom:14px">✅ Mi Ritmo está instalada en este dispositivo.</p>'
             : '<button type="button" class="btn morado block" data-action="install" style="margin-bottom:16px">📲 Instalar en este celular</button>'}
           <h2>Tus datos</h2>
           <p class="muted">Se guardan solo en este dispositivo. Nadie más puede verlos.</p>
           <button type="button" class="btn peligro block" data-action="reset-all" style="margin-top:14px">Borrar todos mis datos</button>
-        </div>` : ""}
+        </div>
       </section>`;
   }
+
+  /* =========================================================
+     Encuesta inicial (una pregunta por pantalla)
+     ========================================================= */
+  const SURVEY = {
+    goal: [
+      { v: "bajar_peso", emoji: "⚖️", label: "Bajar de peso", desc: "Moverme más y cuidar mi salud" },
+      { v: "musculo", emoji: "💪", label: "Ganar músculo", desc: "Ponerme más fuerte" },
+      { v: "tonificar", emoji: "✨", label: "Tonificar / estar en forma", desc: "Sentirme más firme y con energía" },
+      { v: "resistencia", emoji: "🫀", label: "Mejorar la resistencia", desc: "Cansarme menos en el día a día" },
+      { v: "moverme", emoji: "🚶‍♀️", label: "Moverme más", desc: "Pasar menos tiempo sin moverme" },
+      { v: "bienestar", emoji: "🌈", label: "Sentirme mejor conmigo", desc: "Ánimo, autoestima y bienestar" },
+    ],
+    level: [
+      { v: "principiante", emoji: "🌱", label: "Principiante", desc: "Hago poco o nada de ejercicio, o estoy retomando" },
+      { v: "intermedio", emoji: "🌿", label: "Intermedio", desc: "Entreno a veces y conozco los ejercicios básicos" },
+      { v: "avanzado", emoji: "🌳", label: "Avanzado", desc: "Entreno con regularidad hace varios meses" },
+    ],
+    areas: [
+      { v: "completo", emoji: "🧍", label: "Cuerpo completo" },
+      { v: "piernas", emoji: "🦵", label: "Piernas y glúteos" },
+      { v: "abdomen", emoji: "🎯", label: "Abdomen y zona media" },
+      { v: "brazos", emoji: "💪", label: "Brazos" },
+      { v: "espalda", emoji: "🚣", label: "Espalda" },
+      { v: "pecho", emoji: "🫁", label: "Pecho" },
+    ],
+    days: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ v: n, label: String(n), desc: n === 1 ? "día" : "días" })),
+    minutes: [10, 15, 20, 30, 45, 60].map((n) => ({ v: n, label: String(n), desc: "minutos" })),
+    place: [
+      { v: "casa", emoji: "🏠", label: "En casa" },
+      { v: "aire_libre", emoji: "🌳", label: "Al aire libre" },
+      { v: "ambos", emoji: "🔄", label: "En los dos lugares" },
+    ],
+    equipment: [
+      { v: "nada", emoji: "🙌", label: "Nada, solo mi cuerpo", exclusive: true },
+      { v: "silla", emoji: "🪑", label: "Silla firme o banco" },
+      { v: "colchoneta", emoji: "🧘", label: "Colchoneta" },
+      { v: "banda", emoji: "➰", label: "Banda elástica" },
+      { v: "mancuernas", emoji: "🏋️", label: "Mancuernas o botellas con agua" },
+    ],
+    pains: [
+      { v: "ninguna", emoji: "👍", label: "Ninguna", exclusive: true },
+      { v: "cuello", emoji: "🦒", label: "Cuello" },
+      { v: "hombros", emoji: "🤷", label: "Hombros" },
+      { v: "munecas", emoji: "✋", label: "Muñecas" },
+      { v: "espalda_baja", emoji: "🧍", label: "Espalda baja" },
+      { v: "caderas", emoji: "🦴", label: "Caderas" },
+      { v: "rodillas", emoji: "🦵", label: "Rodillas" },
+      { v: "tobillos", emoji: "🦶", label: "Tobillos" },
+    ],
+  };
+
+  // Preguntas de salud escritas con base en la evaluación previa al ejercicio del ACSM.
+  // No reemplazan una evaluación médica.
+  const HEALTH_QS = [
+    { k: "heart", q: "¿Un médico te ha dicho que tienes una enfermedad del corazón o presión arterial alta?" },
+    { k: "chest", q: "¿Sientes dolor o presión en el pecho, en reposo o al hacer actividad física?" },
+    { k: "dizzy", q: "En el último año, ¿te has desmayado o perdido el equilibrio por mareos?" },
+    { k: "chronic", q: "¿Tienes otra enfermedad crónica diagnosticada? (por ejemplo diabetes, enfermedad renal o pulmonar, osteoporosis)" },
+    { k: "meds", q: "¿Tomas medicamentos recetados para una enfermedad crónica?" },
+    { k: "injury", q: "¿Tienes una lesión o problema en huesos, articulaciones o músculos que pueda empeorar al moverte?" },
+    { k: "pregnant", q: "¿Estás embarazada o tuviste un parto en los últimos 6 meses?", na: true },
+  ];
+  const HEALTH_RISK_TEXT = {
+    heart: "enfermedad del corazón o presión alta",
+    chest: "dolor o presión en el pecho",
+    dizzy: "desmayos o mareos",
+    chronic: "enfermedad crónica",
+    meds: "medicamentos para una enfermedad crónica",
+    injury: "lesión o problema muscular, óseo o articular",
+    pregnant: "embarazo o parto reciente",
+  };
+
+  const SURVEY_STEPS = ["intro", "name", "goal", "level", "areas", "days", "minutes", "place", "equipment", "age", "health", "risk", "pains", "daily", "summary"];
+  const COUNTED_STEPS = SURVEY_STEPS.filter((s) => !["intro", "risk", "summary"].includes(s));
+
+  const healthRisks = (a) => HEALTH_QS.filter((h) => a.health && a.health[h.k] === "si").map((h) => h.k);
+  const labelOf = (key, v) => { const o = SURVEY[key].find((x) => x.v === v); return o ? o.label : ""; };
+
+  function newSurveyAnswers() {
+    const p = state.profile;
+    return {
+      name: p ? p.name : "",
+      goal: null, level: null, areas: [], days: p && p.goals.workouts ? p.goals.workouts : null, minutes: null,
+      place: null, equipment: [], age: "", health: {}, riskAck: false, pains: [],
+      water: p ? p.goals.water : 8, steps: p ? p.goals.steps : "", sleep: p ? p.goals.sleep : 8,
+    };
+  }
+
+  // mode: "new" (primera vez), "migrate" (ya usaba la app), "edit" (desde Ajustes)
+  function openSurvey(mode, step) {
+    const answers = mode === "edit" && state.profile.survey
+      ? JSON.parse(JSON.stringify({ ...state.profile.survey, name: state.profile.name, ...state.profile.goals, riskAck: true }))
+      : newSurveyAnswers();
+    ui.survey = { mode, step: step || (mode === "edit" ? "summary" : "intro"), a: answers, editing: null, dir: 1 };
+    window.scrollTo({ top: 0 });
+    render(true);
+  }
+
+  function stepValid(step, a) {
+    switch (step) {
+      case "name": return String(a.name).trim().length > 0;
+      case "goal": case "level": case "days": case "minutes": case "place": return a[step] != null;
+      case "areas": case "equipment": case "pains": return a[step].length > 0;
+      case "age": { const n = Number(a.age); return Number.isInteger(n) && n >= 18 && n <= 100; }
+      case "health": return HEALTH_QS.every((h) => a.health[h.k]);
+      case "risk": return a.riskAck;
+      case "summary":
+        return COUNTED_STEPS.every((s) => stepValid(s, a)) && (!healthRisks(a).length || a.riskAck);
+      case "daily": {
+        const w = Number(a.water), st = Number(a.steps), sl = Number(a.sleep);
+        return Number.isInteger(w) && w >= 1 && w <= 30 && Number.isInteger(st) && st >= 100 && st <= 100000 && sl >= 1 && sl <= 14;
+      }
+      default: return true;
+    }
+  }
+
+  function nextStepOf(step, a) {
+    let i = SURVEY_STEPS.indexOf(step) + 1;
+    if (SURVEY_STEPS[i] === "risk" && !healthRisks(a).length) i++;
+    return SURVEY_STEPS[i];
+  }
+  function prevStepOf(step, a) {
+    let i = SURVEY_STEPS.indexOf(step) - 1;
+    if (SURVEY_STEPS[i] === "risk" && !healthRisks(a).length) i--;
+    return SURVEY_STEPS[Math.max(0, i)];
+  }
+
+  function choiceHtml(key, multi, opts, compact) {
+    const a = ui.survey.a;
+    const sel = (v) => (multi ? a[key].includes(v) : a[key] === v);
+    return `<div class="opts ${compact ? "compact" : ""}" role="${multi ? "group" : "radiogroup"}">
+      ${opts.map((o) => `
+        <button type="button" class="opt" data-action="sv-pick" data-key="${key}" data-v="${o.v}" data-multi="${multi ? 1 : 0}"
+          role="${multi ? "checkbox" : "radio"}" aria-checked="${sel(o.v)}">
+          ${o.emoji ? `<span class="opt-emoji" aria-hidden="true">${o.emoji}</span>` : ""}
+          <span class="opt-text"><strong>${esc(o.label)}</strong>${o.desc ? `<small>${esc(o.desc)}</small>` : ""}</span>
+          <span class="opt-check" aria-hidden="true">${ICON.check}</span>
+        </button>`).join("")}
+    </div>`;
+  }
+
+  function surveyStepContent(step) {
+    const a = ui.survey.a;
+    switch (step) {
+      case "intro": {
+        const migrate = ui.survey.mode === "migrate";
+        return {
+          title: migrate ? `¡Novedades, ${esc(a.name)}!` : "¡Hola! Soy Mi Ritmo",
+          hint: migrate
+            ? "Ahora Mi Ritmo puede armar un plan pensado para ti. Responde unas preguntas cortas: tus datos, rutinas y progreso se mantienen."
+            : "Te haré unas preguntas cortas (unos 2 minutos) para armar un plan a tu medida.",
+          top: `<div class="logo-big" aria-hidden="true">${ICON.heart}</div>`,
+          body: `
+            <ul class="intro-list">
+              <li>🎯 Un plan según tu objetivo, tu tiempo y tu lugar</li>
+              <li>🔒 Tus respuestas se guardan solo en este dispositivo</li>
+              <li>✏️ Puedes cambiarlas cuando quieras desde Ajustes</li>
+              <li>💜 Sin dietas extremas ni comparaciones: aquí cada avance cuenta</li>
+            </ul>`,
+          next: "Empezar",
+        };
+      }
+      case "name":
+        return {
+          title: "¿Cómo te llamas?",
+          hint: "Así te saludaré cada día.",
+          body: `<input class="input big-input" data-sv-input="name" maxlength="30" value="${esc(a.name)}" placeholder="Tu nombre" autocomplete="given-name">`,
+        };
+      case "goal":
+        return { title: "¿Cuál es tu objetivo principal?", hint: "Elige el que más te motive hoy. Puedes cambiarlo después.", body: choiceHtml("goal", false, SURVEY.goal) };
+      case "level":
+        return { title: "¿Cuál es tu nivel actual?", hint: "No hay respuestas malas: así empezamos a tu ritmo.", body: choiceHtml("level", false, SURVEY.level) };
+      case "areas": {
+        const specific = a.areas.some((x) => x !== "completo");
+        const note = specific ? `
+          <div class="note">💡 <b>Dato real:</b> entrenar una zona la hace más fuerte y firme, pero no quema la grasa solo de esa zona.
+          La grasa se reduce en todo el cuerpo, con movimiento constante, buen descanso y alimentación equilibrada.
+          Por eso tu plan siempre incluirá ejercicios para todo el cuerpo.</div>` : "";
+        return { title: "¿Qué áreas quieres enfocar?", hint: "Puedes elegir varias.", body: choiceHtml("areas", true, SURVEY.areas) + note };
+      }
+      case "days":
+        return {
+          title: "¿Cuántos días a la semana quieres entrenar?",
+          hint: "La OMS recomienda fortalecer los músculos al menos 2 días por semana. Si estás empezando, 2 o 3 días es un gran comienzo.",
+          body: choiceHtml("days", false, SURVEY.days, true) +
+            (a.days >= 6 ? '<div class="note">💜 Tu plan incluirá sesiones suaves para que tu cuerpo descanse y se recupere: el descanso también es parte del progreso.</div>' : ""),
+        };
+      case "minutes":
+        return { title: "¿Cuántos minutos por sesión?", hint: "Incluye calentamiento y vuelta a la calma. Todo movimiento suma.", body: choiceHtml("minutes", false, SURVEY.minutes, true) };
+      case "place":
+        return { title: "¿Dónde vas a entrenar?", hint: "Tu plan usará ejercicios que puedes hacer en casa o al aire libre.", body: choiceHtml("place", false, SURVEY.place) };
+      case "equipment":
+        return { title: "¿Con qué cuentas?", hint: "Elige todo lo que tengas. Muchos ejercicios no necesitan nada.", body: choiceHtml("equipment", true, SURVEY.equipment) };
+      case "age": {
+        const n = Number(a.age);
+        let note = "";
+        if (a.age !== "" && Number.isInteger(n) && n < 18) {
+          note = `<div class="note warn">Mi Ritmo está pensada para personas de 18 años o más.
+            Para niños, niñas y adolescentes, la OMS recomienda en promedio 60 minutos diarios de actividad física, idealmente con la guía de una persona adulta o un profesional.</div>`;
+        } else if (Number.isInteger(n) && n >= 65 && n <= 100) {
+          note = '<div class="note">💡 La OMS recomienda que a partir de los 65 años se incluyan ejercicios de equilibrio. Los sumaremos a tu plan.</div>';
+        } else if (a.age !== "" && (!Number.isInteger(n) || n > 100)) {
+          note = '<div class="note warn">Escribe tu edad en años, con números.</div>';
+        }
+        return {
+          title: "¿Qué edad tienes?",
+          hint: "Nos ayuda a ajustar el plan a lo que recomienda la OMS para tu edad.",
+          body: `<div class="input-unit"><input class="input big-input" data-sv-input="age" type="number" inputmode="numeric" min="18" max="100" value="${esc(a.age)}" placeholder="Ej: 32"><span>años</span></div>${note}`,
+        };
+      }
+      case "health":
+        return {
+          title: "Tu salud",
+          hint: "Estas preguntas no reemplazan una evaluación médica: nos ayudan a cuidarte. Se basan en las recomendaciones de evaluación previa del ACSM.",
+          body: `<div class="yn-list">${HEALTH_QS.map((h) => `
+            <div class="yn">
+              <p>${esc(h.q)}</p>
+              <div class="yn-btns" role="radiogroup" aria-label="${esc(h.q)}">
+                ${[["si", "Sí"], ["no", "No"], ...(h.na ? [["na", "No aplica"]] : [])].map(([v, l]) =>
+                  `<button type="button" role="radio" data-action="sv-yn" data-k="${h.k}" data-v="${v}" aria-checked="${a.health[h.k] === v}">${l}</button>`).join("")}
+              </div>
+            </div>`).join("")}</div>`,
+        };
+      case "risk": {
+        const list = healthRisks(a).map((k) => `<li>${HEALTH_RISK_TEXT[k]}</li>`).join("");
+        return {
+          title: "Antes de empezar",
+          hint: "Gracias por contarnos. Tu bienestar es lo primero.",
+          body: `
+            <div class="note warn" style="margin-top:0">
+              <b>Te recomendamos hablar con un profesional de la salud antes de comenzar</b>, porque mencionaste:
+              <ul>${list}</ul>
+              Puede indicarte qué tipo de ejercicio e intensidad son seguros para ti.
+            </div>
+            <div class="note">💜 Mientras tanto, tu plan será de <b>intensidad suave</b> y podrás ajustarlo cuando quieras.</div>
+            <div class="note warn">Si durante el ejercicio sientes dolor en el pecho, mareo fuerte, falta de aire inusual o palpitaciones, <b>detente y busca atención médica</b>.</div>
+            <button type="button" class="ack" data-action="sv-ack" role="checkbox" aria-checked="${a.riskAck}">
+              <span class="opt-check" aria-hidden="true">${ICON.check}</span>
+              <span>Entiendo y tendré en cuenta esta recomendación</span>
+            </button>`,
+        };
+      }
+      case "pains":
+        return {
+          title: "¿Tienes alguna lesión o dolor?",
+          hint: "Adaptaremos o evitaremos los ejercicios que carguen esas zonas. Si un ejercicio te causa dolor, detente.",
+          body: choiceHtml("pains", true, SURVEY.pains, true),
+        };
+      case "daily":
+        return {
+          title: "Tus metas diarias",
+          hint: "Para el contador de agua, pasos y sueño de la pantalla Hoy.",
+          body: `
+            <label class="field"><span>Agua (vasos al día)</span>
+              <input class="input" data-sv-input="water" type="number" inputmode="numeric" min="1" max="30" value="${esc(a.water)}"></label>
+            <label class="field"><span>Pasos al día</span>
+              <input class="input" data-sv-input="steps" type="number" inputmode="numeric" min="100" max="100000" step="100" value="${esc(a.steps)}" placeholder="Ej: 7000">
+              <small>Puedes partir con lo que caminas hoy y subir de a poco.</small></label>
+            <label class="field"><span>Sueño (horas)</span>
+              <input class="input" data-sv-input="sleep" type="number" inputmode="decimal" min="1" max="14" step="0.5" value="${esc(a.sleep)}">
+              <small>Para personas adultas se recomiendan 7 horas o más por noche.</small></label>`,
+        };
+      case "summary": {
+        const rows = [
+          ["name", "Nombre", esc(a.name)],
+          ["goal", "Objetivo", labelOf("goal", a.goal)],
+          ["level", "Nivel", labelOf("level", a.level)],
+          ["areas", "Áreas", a.areas.map((v) => labelOf("areas", v)).join(", ")],
+          ["days", "Días por semana", a.days],
+          ["minutes", "Minutos por sesión", `${a.minutes} min`],
+          ["place", "Lugar", labelOf("place", a.place)],
+          ["equipment", "Equipamiento", a.equipment.map((v) => labelOf("equipment", v)).join(", ")],
+          ["age", "Edad", `${a.age} años`],
+          ["health", "Salud", healthRisks(a).length ? "⚠️ Consultar a un profesional antes de empezar" : "Sin alertas"],
+          ["pains", "Lesiones o dolores", a.pains.map((v) => labelOf("pains", v)).join(", ")],
+          ["daily", "Metas diarias", `${a.water} vasos · ${fmtNum(a.steps)} pasos · ${String(a.sleep).replace(".", ",")} h de sueño`],
+        ];
+        return {
+          title: ui.survey.mode === "edit" ? "Mis respuestas" : "¡Todo listo!",
+          hint: "Revisa tus respuestas. Toca cualquiera para cambiarla.",
+          body: `<div class="card summary">${rows.map(([st, l, v]) => `
+            <button type="button" class="sum-row" data-action="sv-edit" data-step="${st}">
+              <span><small>${l}</small><strong>${v}</strong></span><span class="sum-edit">Cambiar</span>
+            </button>`).join("")}</div>`,
+          next: ui.survey.mode === "edit" ? "Guardar cambios" : "Guardar y empezar",
+        };
+      }
+    }
+    return { title: "", body: "" };
+  }
+
+  function viewSurvey() {
+    const sv = ui.survey;
+    const c = surveyStepContent(sv.step);
+    const n = COUNTED_STEPS.indexOf(sv.step);
+    const pct = sv.step === "summary" ? 100 : n < 0 ? (sv.step === "risk" ? ((COUNTED_STEPS.indexOf("health") + 1) / COUNTED_STEPS.length) * 100 : 0) : ((n + 1) / COUNTED_STEPS.length) * 100;
+    const backAction = sv.step === "intro" ? null : sv.mode === "edit" && sv.step === "summary" ? "sv-close" : "sv-back";
+    const showProgress = !["intro", "summary"].includes(sv.step);
+    return `
+      <section class="survey">
+        <div class="survey-top">
+          ${backAction ? `<button class="icon-btn" data-action="${backAction}" aria-label="${backAction === "sv-close" ? "Cerrar sin guardar" : "Volver"}">${backAction === "sv-close" ? ICON.close : ICON.back}</button>` : '<span style="width:48px"></span>'}
+          ${showProgress ? `<div class="survey-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><span style="width:${pct}%"></span></div>
+            <span class="survey-count">${n >= 0 ? `${n + 1}/${COUNTED_STEPS.length}` : ""}</span>` : ""}
+        </div>
+        <div class="sv-step ${sv.dir < 0 ? "back" : ""}">
+          ${c.top || ""}
+          <h1 class="screen-title">${c.title}</h1>
+          ${c.hint ? `<p class="screen-sub">${c.hint}</p>` : ""}
+          <div class="sv-body">${c.body}</div>
+        </div>
+        <div class="survey-bottom">
+          <button class="btn coral block ${sv.step === "intro" ? "pulse" : ""}" data-action="sv-next" ${stepValid(sv.step, sv.a) ? "" : "disabled"}>
+            ${c.next || (sv.editing ? "Listo" : "Siguiente")}
+          </button>
+        </div>
+      </section>`;
+  }
+
+  function finishSurvey() {
+    const a = ui.survey.a;
+    const survey = {
+      goal: a.goal, level: a.level, areas: a.areas, days: a.days, minutes: a.minutes,
+      place: a.place, equipment: a.equipment, age: Number(a.age), health: a.health,
+      healthRisks: healthRisks(a), pains: a.pains,
+      completedAt: (state.profile && state.profile.survey && state.profile.survey.completedAt) || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const first = !state.profile;
+    state.profile = {
+      ...(state.profile || {}),
+      name: String(a.name).trim(),
+      goals: { water: Number(a.water), steps: Number(a.steps), sleep: Number(a.sleep), workouts: a.days },
+      survey,
+    };
+    const mode = ui.survey.mode;
+    ui.survey = null;
+    if (first) { ui.tab = "hoy"; askPersistentStorage(); }
+    window.scrollTo({ top: 0 });
+    render(true);
+    toast(mode === "edit" ? "Respuestas guardadas" : "¡Listo! Tus respuestas quedaron guardadas 💜");
+  }
+
+  function svGo(step, dir) {
+    ui.survey.step = step;
+    ui.survey.dir = dir;
+    window.scrollTo({ top: 0 });
+    render();
+  }
+
+  const SURVEY_ACTIONS = {
+    "sv-pick": (el) => {
+      const a = ui.survey.a;
+      const key = el.dataset.key;
+      const opt = SURVEY[key].find((o) => String(o.v) === el.dataset.v);
+      if (el.dataset.multi === "1") {
+        let list = a[key];
+        if (list.includes(opt.v)) list = list.filter((x) => x !== opt.v);
+        else if (opt.exclusive) list = [opt.v];
+        else list = [...list.filter((x) => !SURVEY[key].find((o) => o.v === x && o.exclusive)), opt.v];
+        a[key] = list;
+      } else {
+        a[key] = opt.v;
+      }
+      render();
+    },
+    "sv-yn": (el) => {
+      ui.survey.a.health[el.dataset.k] = el.dataset.v;
+      if (el.dataset.v === "si") ui.survey.a.riskAck = false; // una alerta nueva se vuelve a confirmar
+      render();
+    },
+    "sv-ack": () => { ui.survey.a.riskAck = !ui.survey.a.riskAck; render(); },
+    "sv-next": () => {
+      const sv = ui.survey;
+      if (!stepValid(sv.step, sv.a)) return;
+      if (sv.step === "summary") return finishSurvey();
+      // Editando desde el resumen: vuelve al resumen (salvo si falta confirmar el aviso de salud)
+      if (sv.editing) {
+        if (sv.step === "health" && healthRisks(sv.a).length && !sv.a.riskAck) return svGo("risk", 1);
+        sv.editing = null;
+        return svGo("summary", 1);
+      }
+      svGo(nextStepOf(sv.step, sv.a), 1);
+    },
+    "sv-back": () => {
+      const sv = ui.survey;
+      if (sv.editing) { sv.editing = null; return svGo("summary", -1); }
+      svGo(prevStepOf(sv.step, sv.a), -1);
+    },
+    "sv-edit": (el) => { ui.survey.editing = el.dataset.step; svGo(el.dataset.step, 1); },
+    "sv-close": () => { ui.survey = null; render(true); },
+  };
+
+  // Campos de texto de la encuesta: guardan al escribir y activan "Siguiente" sin redibujar
+  document.addEventListener("input", (e) => {
+    const el = e.target.closest("[data-sv-input]");
+    if (!el || !ui.survey) return;
+    ui.survey.a[el.dataset.svInput] = el.value;
+    const btn = app.querySelector('[data-action="sv-next"]');
+    if (btn) btn.disabled = !stepValid(ui.survey.step, ui.survey.a);
+    if (el.dataset.svInput === "age") {
+      // Actualiza el aviso de edad sin perder el foco
+      const body = app.querySelector(".sv-body");
+      const old = body.querySelector(".note");
+      if (old) old.remove();
+      const tmp = document.createElement("div");
+      tmp.innerHTML = surveyStepContent("age").body;
+      const note = tmp.querySelector(".note");
+      if (note) body.appendChild(note);
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && ui.survey && e.target.matches("[data-sv-input]")) {
+      e.preventDefault();
+      SURVEY_ACTIONS["sv-next"]();
+    }
+  });
 
   function viewHoy() {
     const p = state.profile;
@@ -965,9 +1385,12 @@
 
   function render(animate = false) {
     const tabbar = $("#tabbar");
-    if (!state.profile) {
+    if (!state.profile && !ui.survey) {
+      ui.survey = { mode: "new", step: "intro", a: newSurveyAnswers(), editing: null, dir: 1 };
+    }
+    if (ui.survey) {
       tabbar.hidden = true;
-      app.innerHTML = viewWelcome(false);
+      app.innerHTML = viewSurvey();
     } else {
       tabbar.hidden = false;
       app.innerHTML = VIEWS[ui.tab]();
@@ -1033,12 +1456,13 @@
 
   function readProfile(fd) {
     return {
+      ...state.profile,
       name: String(fd.get("name")).trim(),
       goals: {
+        ...state.profile.goals,
         water: Math.round(Number(fd.get("water"))),
         steps: Math.round(Number(fd.get("steps"))),
         sleep: Number(fd.get("sleep")),
-        workouts: Math.round(Number(fd.get("workouts"))),
       },
     };
   }
@@ -1110,7 +1534,9 @@
       go("rutina");
     },
     "go-routines": () => { go("rutina"); ROUTINE_ACTIONS.routines(); },
-    settings: () => openSheet(viewWelcome(true).replace('class="welcome"', 'class="welcome" style="padding:0"'), null),
+    ...SURVEY_ACTIONS,
+    settings: () => openSheet(viewSettings(), null),
+    "edit-survey": () => { closeSheet(); openSurvey("edit"); },
     "close-sheet": closeSheet,
     "reset-all": () => {
       if (!confirm("¿Borrar TODOS tus datos? Se perderán tus rutinas, hábitos y progreso.")) return;
@@ -1176,10 +1602,11 @@
   document.addEventListener("submit", (e) => {
     if (e.target.id !== "profileForm") return;
     e.preventDefault();
-    const first = !state.profile;
+    if (!state.profile) return;
     state.profile = readProfile(new FormData(e.target));
     closeSheet();
-    if (first) { ui.tab = "hoy"; askPersistentStorage(); render(true); } else { render(); toast("Ajustes guardados"); }
+    render();
+    toast("Ajustes guardados");
   });
 
   /* =========================================================
@@ -1267,5 +1694,9 @@
 
   loadData();
   loadSession();
+  // Quien ya usaba la app responde la encuesta una vez (sus datos se mantienen)
+  if (state.profile && !state.profile.survey) {
+    ui.survey = { mode: "migrate", step: "intro", a: newSurveyAnswers(), editing: null, dir: 1 };
+  }
   render(true);
 })();
