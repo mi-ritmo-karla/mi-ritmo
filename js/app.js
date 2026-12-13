@@ -61,6 +61,9 @@
     plan: null,          // plan semanal generado con la encuesta
     dayChoice: null,     // rutina elegida a mano para hoy: { date, routineId }
     progress: { values: {}, swaps: {} }, // lo que se ajustó con "fácil / adecuada / difícil"
+    wins: [],            // logros personales: { id, date, text }
+    badges: null,        // logros por constancia ya ganados: { id: fecha }
+    weight: null,        // opcional: { height, target, entries: [{ date, kg }], hidden }
     activeRoutineId: null,
     habits: defaultHabits(),
     days: {},      // "AAAA-MM-DD": { water, steps, sleep, habitsDone: [ids] }
@@ -97,6 +100,9 @@
       if (data.plan && Array.isArray(data.plan.sessions)) state.plan = data.plan;
       if (data.dayChoice) state.dayChoice = data.dayChoice;
       if (data.progress && data.progress.values && data.progress.swaps) state.progress = data.progress;
+      if (Array.isArray(data.wins)) state.wins = data.wins;
+      if (data.badges && typeof data.badges === "object") state.badges = data.badges;
+      if (data.weight && Array.isArray(data.weight.entries)) state.weight = data.weight;
       state.activeRoutineId = state.routines.some((r) => r.id === data.activeRoutineId)
         ? data.activeRoutineId : (state.routines[0] ? state.routines[0].id : null);
     } catch (e) {
@@ -116,6 +122,9 @@
         plan: state.plan,
         dayChoice: state.dayChoice,
         progress: state.progress,
+        wins: state.wins,
+        badges: state.badges,
+        weight: state.weight,
         habits: state.habits,
         days: state.days,
         history: state.history,
@@ -235,6 +244,7 @@
           <h2>Tu plan</h2>
           <p class="muted">Objetivo, nivel, días por semana, salud y más.</p>
           <button type="button" class="btn amarillo block" data-action="edit-survey" style="margin-top:14px">✏️ Editar mis respuestas</button>
+          <button type="button" class="btn suave block" data-action="weight-toggle" style="margin-top:10px">${state.weight && state.weight.hidden ? "⚖️ Mostrar peso en Progreso" : "⚖️ Ocultar peso en Progreso"}</button>
         </div>
         <div class="card">
           ${isInstalled() ? '<p class="muted" style="margin-bottom:14px">✅ Mi Ritmo está instalada en este dispositivo.</p>'
@@ -744,7 +754,9 @@
         ${state.plan ? weekStripHtml() : ""}
       </article>
 
-      <article class="card accent" style="--i:1;--acento:var(--celeste)">
+      ${moodCardHtml(1)}
+
+      <article class="card accent" style="--i:2;--acento:var(--celeste)">
         <div class="card-row">
           <div><h2>Agua</h2><p class="muted">Meta: ${wGoal} vasos</p></div>
           <div class="big-num" aria-live="polite">${d.water}<small> / ${wGoal}</small></div>
@@ -1921,14 +1933,307 @@
       return { key: k, minutes: secs > 0 ? Math.max(1, Math.round(secs / 60)) : 0 };
     });
     const trainedDays = week.filter((d) => d.minutes > 0).length;
-    // Racha: días seguidos con al menos una rutina (cuenta hasta hoy, o hasta ayer si hoy aún no entrenas)
-    const dates = new Set(hist.map((h) => h.date));
+    // Semanas seguidas con al menos una sesión (los días de descanso no cortan nada).
+    // Cuenta hasta esta semana, o hasta la anterior si esta aún no tiene sesiones.
+    const weeksWith = new Set(hist.map((h) => dateKey(mondayOf(new Date(h.date + "T12:00:00")))));
     let streak = 0;
-    let cursor = new Date(now);
-    if (!dates.has(dateKey(cursor))) cursor = addDays(cursor, -1);
-    while (dates.has(dateKey(cursor))) { streak++; cursor = addDays(cursor, -1); }
+    let cursor = new Date(mon);
+    if (!weeksWith.has(dateKey(cursor))) cursor = addDays(cursor, -7);
+    while (weeksWith.has(dateKey(cursor))) { streak++; cursor = addDays(cursor, -7); }
     return { week, trainedDays, totalRoutines: hist.length, streak, weekMinutes: week.reduce((s, d) => s + d.minutes, 0) };
   }
+
+  /* =========================================================
+     Bienestar (etapa E): ánimo, logros y peso opcional
+     Lenguaje positivo, sin culpa ni comparaciones.
+     ========================================================= */
+  const MOODS = [
+    { v: 1, emoji: "😞", label: "Difícil" },
+    { v: 2, emoji: "😕", label: "Bajo" },
+    { v: 3, emoji: "😐", label: "Normal" },
+    { v: 4, emoji: "🙂", label: "Bien" },
+    { v: 5, emoji: "😄", label: "Muy bien" },
+  ];
+  const MOOD_MSG = {
+    1: "Está bien tener días así 💜 Sé amable contigo. Moverte un poco, tomar aire o conversar con alguien de confianza puede ayudar. Si te sientes así seguido, busca apoyo de un profesional de salud.",
+    2: "Gracias por contarlo 💜 Hoy puedes ir más suave: una caminata corta o unos estiramientos también suman.",
+    3: "Un día tranquilo también vale. Haz lo que te haga bien hoy.",
+    4: "¡Qué bueno! Aprovecha esa energía a tu ritmo.",
+    5: "¡Qué alegría! Disfruta este día 🌟",
+  };
+
+  function moodCardHtml(i) {
+    const m = today().mood;
+    return `<article class="card accent" style="--i:${i};--acento:var(--rosado)">
+      <h2>¿Cómo te sientes hoy?</h2>
+      <p class="muted" style="margin-bottom:12px">Opcional. Solo tú lo ves.</p>
+      <div class="mood-opts" role="radiogroup" aria-label="Tu ánimo de hoy">${MOODS.map((o) =>
+        `<button type="button" role="radio" aria-checked="${m === o.v}" data-action="mood" data-v="${o.v}"><span>${o.emoji}</span>${o.label}</button>`).join("")}</div>
+      ${m ? `<p class="mood-msg">${MOOD_MSG[m]}</p>` : ""}
+      <button class="btn suave block" data-action="win-add" style="margin-top:12px">✨ Anotar un logro de hoy</button>
+    </article>`;
+  }
+
+  /* ----- Logros por constancia (se calculan con tu historial) ----- */
+  function weeksSummary() {
+    const byWeek = {};
+    state.history.forEach((h) => {
+      const k = dateKey(mondayOf(new Date(h.date + "T12:00:00")));
+      const w = byWeek[k] || (byWeek[k] = { days: new Set(), seconds: 0 });
+      w.days.add(h.date);
+      w.seconds += h.seconds || 0;
+    });
+    return byWeek;
+  }
+  function weeksInARow(byWeek) {
+    const keys = Object.keys(byWeek).sort();
+    let best = 0, run = 0, prev = null;
+    keys.forEach((k) => {
+      const d = new Date(k + "T12:00:00");
+      run = prev && dateKey(addDays(prev, 7)) === k ? run + 1 : 1;
+      best = Math.max(best, run);
+      prev = d;
+    });
+    return best;
+  }
+  function daysWith(fn) { return Object.values(state.days).filter(fn).length; }
+
+  function badgeList() {
+    const n = state.history.length;
+    const weeks = Object.values(weeksSummary());
+    const goal = (state.profile && state.profile.goals.workouts) || 3;
+    const rated = state.history.filter((h) => h.feel).length;
+    const water = (state.profile && state.profile.goals.water) || 8;
+    return [
+      { id: "s1", emoji: "🌱", name: "Primer paso", desc: "Completaste tu primera sesión.", ok: n >= 1 },
+      { id: "s3", emoji: "🔁", name: "Tomando ritmo", desc: "3 sesiones completadas.", ok: n >= 3 },
+      { id: "s10", emoji: "💪", name: "Constancia", desc: "10 sesiones completadas.", ok: n >= 10 },
+      { id: "s25", emoji: "🏅", name: "Hábito en marcha", desc: "25 sesiones completadas.", ok: n >= 25 },
+      { id: "s50", emoji: "🏆", name: "Gran camino", desc: "50 sesiones completadas.", ok: n >= 50 },
+      { id: "w2", emoji: "🫀", name: "Fuerza 2 días", desc: "2 días de ejercicio en una semana, como recomienda la OMS.", ok: weeks.some((w) => w.days.size >= 2) },
+      { id: "wgoal", emoji: "📅", name: "Semana completa", desc: "Cumpliste tu meta de días en una semana.", ok: weeks.some((w) => w.days.size >= goal) },
+      { id: "m150", emoji: "⏱️", name: "150 minutos", desc: "150 minutos de ejercicio en una semana (OMS).", ok: weeks.some((w) => w.seconds >= 150 * 60) },
+      { id: "r4", emoji: "🔥", name: "Un mes de ritmo", desc: "4 semanas seguidas moviéndote.", ok: weeksInARow(weeksSummary()) >= 4 },
+      { id: "feel5", emoji: "👂", name: "Te escuchas", desc: "Contaste cómo te sentiste en 5 sesiones.", ok: rated >= 5 },
+      { id: "mood7", emoji: "🌈", name: "En sintonía contigo", desc: "Anotaste tu ánimo 7 días.", ok: daysWith((d) => d.mood) >= 7 },
+      { id: "water7", emoji: "💧", name: "Agua al día", desc: "7 días con tu meta de agua.", ok: daysWith((d) => d.water >= water) >= 7 },
+      { id: "win1", emoji: "✨", name: "Celebras tus logros", desc: "Anotaste tu primer logro personal.", ok: state.wins.length >= 1 },
+    ];
+  }
+
+  // Avisa una sola vez cuando se gana un logro nuevo
+  function checkBadges() {
+    if (!state.profile) return;
+    const earned = badgeList().filter((b) => b.ok);
+    if (!state.badges) { state.badges = Object.fromEntries(earned.map((b) => [b.id, dateKey()])); return; }
+    const fresh = earned.filter((b) => !state.badges[b.id]);
+    fresh.forEach((b) => (state.badges[b.id] = dateKey()));
+    if (fresh.length) setTimeout(() => toast(`${fresh[0].emoji} ¡Nuevo logro: ${fresh[0].name}!`), 700);
+  }
+
+  function achievementsHtml(i) {
+    const list = badgeList();
+    const got = list.filter((b) => b.ok);
+    const next = list.find((b) => !b.ok);
+    const wins = [...state.wins].reverse();
+    return `<article class="card" style="--i:${i}">
+      <div class="card-row"><h2>Mis logros</h2><span class="muted"><b>${got.length}</b> de ${list.length}</span></div>
+      <div class="badges">${list.map((b) => `<div class="badge-item ${b.ok ? "ok" : ""}" title="${esc(b.desc)}">
+        <span class="b-emoji">${b.ok ? b.emoji : "🔒"}</span><span class="b-name">${esc(b.name)}</span></div>`).join("")}</div>
+      ${next ? `<p class="muted" style="margin-top:12px">Próximo: <b>${next.emoji} ${esc(next.name)}</b> · ${esc(next.desc)}</p>` : '<p class="muted" style="margin-top:12px">¡Tienes todos los logros! 🎉</p>'}
+      <h3 class="ficha-h">Mis logros personales</h3>
+      ${wins.length ? `<ul class="wins">${wins.slice(0, ui.allWins ? 999 : 5).map((w) => `<li>
+          <span class="w-date">${esc(fmtDateShort(w.date))}</span><span class="w-text">${esc(w.text)}</span>
+          <button type="button" class="w-del" data-action="win-del" data-id="${w.id}" aria-label="Borrar logro">✕</button></li>`).join("")}</ul>
+        ${wins.length > 5 && !ui.allWins ? '<button type="button" class="text-link" data-action="wins-all">Ver todos</button>' : ""}`
+        : '<p class="muted">Anota lo que te haga sentir orgullo: subir una escalera con más energía, dormir mejor, animarte a empezar…</p>'}
+      <button class="btn suave block" data-action="win-add" style="margin-top:12px">+ Anotar un logro</button>
+    </article>`;
+  }
+  const fmtDateShort = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("es-CL", { day: "numeric", month: "short" }); };
+
+  function moodWeekHtml(i) {
+    const mon = mondayOf(new Date());
+    const days = Array.from({ length: 7 }, (_, k) => { const key = dateKey(addDays(mon, k)); return { key, m: state.days[key] && state.days[key].mood }; });
+    if (!days.some((d) => d.m)) return "";
+    return `<article class="card" style="--i:${i}">
+      <h2>Tu ánimo esta semana</h2>
+      <div class="mood-week">${days.map((d, k) => {
+        const o = MOODS.find((x) => x.v === d.m);
+        return `<span aria-label="${Plan.DAY_NAMES[k]}: ${o ? o.label : "sin registro"}"><i>${o ? o.emoji : "·"}</i><b>${DAY_SHORT[k]}</b></span>`;
+      }).join("")}</div>
+      <p class="muted" style="margin-top:10px">Mira cómo te sientes los días que te mueves: muchas personas notan más energía y mejor ánimo.</p>
+    </article>`;
+  }
+
+  /* ----- Peso e IMC (opcional) ----- */
+  const BMI_CATS = [
+    { max: 18.5, label: "bajo peso" },
+    { max: 25, label: "rango saludable" },
+    { max: 30, label: "sobrepeso" },
+    { max: Infinity, label: "obesidad" },
+  ];
+  const bmiOf = (kg, cm) => kg / Math.pow(cm / 100, 2);
+  const bmiCat = (b) => BMI_CATS.find((c) => b < c.max).label;
+  const healthyRange = (cm) => { const h2 = Math.pow(cm / 100, 2); return [Math.ceil(18.5 * h2 * 2) / 2, Math.floor(24.9 * h2 * 2) / 2]; };
+  const kgTxt = (n) => `${String(Math.round(n * 10) / 10).replace(".", ",")} kg`;
+  const lastWeight = () => state.weight && state.weight.entries.length ? state.weight.entries[state.weight.entries.length - 1] : null;
+
+  function weightHtml(i) {
+    const w = state.weight;
+    if (w && w.hidden) return "";
+    if (!w || !w.entries.length) {
+      return `<article class="card" style="--i:${i}">
+        <h2>⚖️ Peso e IMC <small class="muted">(opcional)</small></h2>
+        <p class="muted" style="margin-bottom:12px">Si quieres, registra tu peso y una meta para ver tu IMC y tu avance. Es totalmente opcional y solo queda en tu celular.</p>
+        <button class="btn suave block" data-action="weight-setup">Configurar</button>
+      </article>`;
+    }
+    const cur = lastWeight();
+    const start = w.entries[0];
+    const bmi = bmiOf(cur.kg, w.height);
+    const [lo, hi] = healthyRange(w.height);
+    const diff = cur.kg - start.kg;
+    let goalHtml = "";
+    if (w.target) {
+      const total = start.kg - w.target;
+      const pct = total === 0 ? 100 : clampPct(((start.kg - cur.kg) / total) * 100);
+      const left = Math.abs(cur.kg - w.target);
+      goalHtml = `<div class="w-goal"><span>Inicio <b>${kgTxt(start.kg)}</b></span><span>Meta <b>${kgTxt(w.target)}</b></span></div>
+        <div class="bar"><span style="--w:${pct}%"></span></div>
+        <p class="muted">${left < 0.5 ? "🎉 ¡Llegaste a tu meta! Ahora el foco es mantenerte con energía." : `Para tu meta: ${kgTxt(left)} · vas a tu ritmo`}</p>`;
+    }
+    const recent = [...w.entries].slice(-4).reverse();
+    return `<article class="card" style="--i:${i}">
+      <div class="card-row"><h2>⚖️ Peso e IMC</h2><button class="icon-btn small" data-action="weight-setup" aria-label="Editar peso y meta">${ICON.pencil}</button></div>
+      <div class="w-stats">
+        <div><small>Peso actual</small><b>${kgTxt(cur.kg)}</b></div>
+        <div><small>IMC</small><b>${String(Math.round(bmi * 10) / 10).replace(".", ",")}</b></div>
+      </div>
+      <p class="muted">Según la OMS, tu IMC está en el <b>${bmiCat(bmi)}</b>. Para tu estatura, el rango saludable es de ${kgTxt(lo)} a ${kgTxt(hi)}.</p>
+      ${w.entries.length > 1 ? `<p class="muted">Cambio desde el inicio: <b>${diff > 0 ? "+" : diff < 0 ? "−" : ""}${kgTxt(Math.abs(diff))}</b></p>` : ""}
+      ${goalHtml}
+      <button class="btn coral block" data-action="weight-log" style="margin-top:14px">Anotar peso de hoy</button>
+      <ul class="w-list">${recent.map((e) => `<li><span>${esc(fmtDateShort(e.date))}</span><b>${kgTxt(e.kg)}</b></li>`).join("")}</ul>
+      <p class="muted small-print" style="margin:8px 0 0">El peso cambia de un día a otro por el agua y otros factores: mira la tendencia, no un día suelto. El IMC es una referencia general y no distingue músculo de grasa. Para un plan de alimentación, consulta a un profesional; Mi Ritmo no recomienda dietas.</p>
+    </article>`;
+  }
+
+  function sheetWeightSetup() {
+    const w = state.weight || { height: null, target: null, entries: [] };
+    const cur = lastWeight();
+    openSheet(`
+      <h2>Peso e IMC</h2>
+      <form autocomplete="off" id="weightForm">
+        <label class="field"><span>Estatura</span>
+          <div class="input-unit"><input class="input" name="height" type="number" inputmode="numeric" min="120" max="230" step="1" required value="${w.height ?? ""}" placeholder="Ej: 162"><span>cm</span></div></label>
+        <label class="field"><span>Peso actual</span>
+          <div class="input-unit"><input class="input" name="kg" type="number" inputmode="decimal" min="30" max="300" step="0.1" required value="${cur ? cur.kg : ""}" placeholder="Ej: 64,5"><span>kg</span></div></label>
+        <label class="field"><span>Peso meta <small style="display:inline">(opcional)</small></span>
+          <div class="input-unit"><input class="input" name="target" type="number" inputmode="decimal" min="30" max="300" step="0.1" value="${w.target ?? ""}"><span>kg</span></div></label>
+        <div class="w-check" aria-live="polite"></div>
+        <div class="sheet-actions">
+          <button type="button" class="btn suave" data-action="close-sheet">Cancelar</button>
+          <button class="btn coral" type="submit">Guardar</button>
+        </div>
+        ${state.weight ? '<button type="button" class="btn peligro block" data-action="weight-delete" style="margin-top:10px">Borrar mis datos de peso</button>' : ""}
+      </form>`, (fd) => {
+      const height = Number(fd.get("height")), kg = Number(fd.get("kg"));
+      const target = fd.get("target") === "" ? null : Number(fd.get("target"));
+      if (!(height >= 120 && height <= 230) || !(kg >= 30 && kg <= 300)) return toast("Revisa la estatura y el peso");
+      const [lo] = healthyRange(height);
+      if (target != null && bmiOf(target, height) < 18.5) {
+        return toast(`Esa meta queda bajo el rango saludable. Mínimo sugerido: ${kgTxt(lo)}`);
+      }
+      const nw = state.weight || { entries: [], hidden: false };
+      nw.height = height;
+      nw.target = target;
+      if (!cur || Math.abs(cur.kg - kg) > 0.001 || cur.date !== dateKey()) addWeight(nw, kg);
+      state.weight = nw;
+      closeSheet();
+      render();
+      toast("Guardado 💜");
+    });
+    // Revisa la meta mientras se escribe, con un aviso amable
+    const form = $("#weightForm");
+    const check = () => {
+      const h = Number(form.height.value), t = Number(form.target.value);
+      const box = form.querySelector(".w-check");
+      if (!(h >= 120 && h <= 230) || !form.target.value) { box.innerHTML = ""; return; }
+      const [lo, hi] = healthyRange(h);
+      box.innerHTML = bmiOf(t, h) < 18.5
+        ? `<div class="note warn">💜 Esa meta queda bajo el rango saludable para tu estatura (IMC menor a 18,5), lo que puede afectar tu energía y tu salud. Te sugerimos una meta entre <b>${kgTxt(lo)} y ${kgTxt(hi)}</b>.
+            <button type="button" class="text-link" data-action="weight-use-min" data-v="${lo}">Usar ${kgTxt(lo)}</button></div>`
+        : `<p class="muted" style="margin:-6px 0 12px">Rango saludable para tu estatura: ${kgTxt(lo)} a ${kgTxt(hi)}.</p>`;
+    };
+    form.addEventListener("input", check);
+    check();
+  }
+
+  function addWeight(w, kg) {
+    const k = dateKey();
+    const same = w.entries.find((e) => e.date === k);
+    if (same) same.kg = kg; else w.entries.push({ date: k, kg });
+  }
+
+  const WELLBEING_ACTIONS = {
+    mood: (el) => {
+      const d = today();
+      const v = Number(el.dataset.v);
+      d.mood = d.mood === v ? null : v;
+      render();
+    },
+    "win-add": () => {
+      openSheet(`
+        <h2>Anotar un logro ✨</h2>
+        <form autocomplete="off">
+          <label class="field"><span>¿Qué lograste?</span>
+            <input class="input" name="text" required maxlength="120" placeholder="Ej: Subí la escalera sin cansarme"></label>
+          <p class="muted" style="margin:-6px 0 14px">Grande o pequeño, todo cuenta.</p>
+          <div class="sheet-actions">
+            <button type="button" class="btn suave" data-action="close-sheet">Cancelar</button>
+            <button class="btn coral" type="submit">Guardar</button>
+          </div>
+        </form>`, (fd) => {
+        const text = String(fd.get("text")).trim();
+        if (!text) return;
+        state.wins.push({ id: uid(), date: dateKey(), text });
+        closeSheet();
+        render();
+        toast("¡Bien hecho! Logro guardado 💜");
+      });
+    },
+    "win-del": (el) => {
+      if (!confirm("¿Borrar este logro?")) return;
+      state.wins = state.wins.filter((w) => w.id !== el.dataset.id);
+      render();
+    },
+    "wins-all": () => { ui.allWins = true; render(); },
+    "weight-setup": sheetWeightSetup,
+    "weight-use-min": (el) => {
+      const f = $("#weightForm");
+      f.target.value = el.dataset.v;
+      f.target.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    "weight-log": () => sheetNumber({
+      title: "Peso de hoy", label: "¿Cuánto pesas hoy?", value: lastWeight() && lastWeight().kg, step: 0.1, min: 30, max: 300, suffix: "kg",
+      onSave: (v) => { if (v >= 30 && v <= 300) addWeight(state.weight, v); },
+    }),
+    "weight-delete": () => {
+      if (!confirm("¿Borrar tu estatura, tu meta y todos tus registros de peso?")) return;
+      state.weight = null;
+      closeSheet();
+      render();
+      toast("Datos de peso borrados");
+    },
+    "weight-toggle": () => {
+      if (!state.weight) state.weight = { height: null, target: null, entries: [], hidden: false };
+      state.weight.hidden = !state.weight.hidden;
+      closeSheet();
+      render();
+      toast(state.weight.hidden ? "El peso ya no se muestra en Progreso" : "El peso se muestra en Progreso");
+    },
+  };
 
   function viewProgreso() {
     const s = progressStats();
@@ -1948,7 +2253,7 @@
       <article class="card goal-card ${done ? "done" : ""}" style="--i:0">
         ${confetti}
         <h2>${done ? "🎉 ¡Meta cumplida!" : "Meta semanal"}</h2>
-        <p class="muted">${done ? `Entrenaste ${s.trainedDays} días esta semana. ¡Eres imparable!` : `${s.trainedDays} de ${goal} entrenamientos · te ${goal - s.trainedDays === 1 ? "falta 1" : `faltan ${goal - s.trainedDays}`}`}</p>
+        <p class="muted">${done ? `Entrenaste ${s.trainedDays} ${s.trainedDays === 1 ? "día" : "días"} esta semana. ¡Qué constancia! 💜` : (s.trainedDays ? `${s.trainedDays} de ${goal} entrenamientos · ¡cada sesión cuenta!` : `Meta: ${goal} ${goal === 1 ? "entrenamiento" : "entrenamientos"}. Esta semana es una nueva oportunidad 🌱`)}</p>
         <div class="bar"><span style="--w:${clampPct((s.trainedDays / goal) * 100)}%"></span></div>
       </article>
 
@@ -1973,11 +2278,14 @@
 
       <div class="grid-2">
         <article class="card stat-tile" style="--i:2"><div class="emoji">📅</div><div class="big-num">${s.trainedDays}</div><p>días entrenados esta semana</p></article>
-        <article class="card stat-tile" style="--i:3"><div class="emoji">🔥</div><div class="big-num">${s.streak}</div><p>${s.streak === 1 ? "día" : "días"} de racha</p></article>
+        <article class="card stat-tile" style="--i:3"><div class="emoji">🔥</div><div class="big-num">${s.streak}</div><p>${s.streak === 1 ? "semana" : "semanas"} seguidas moviéndote</p></article>
       </div>
       <article class="card stat-tile" style="--i:4;margin-top:14px">
         <div class="card-row"><div><div class="emoji">🏆</div><p>Rutinas completadas en total</p></div><div class="big-num">${s.totalRoutines}</div></div>
-      </article>`;
+      </article>
+      ${moodWeekHtml(5)}
+      ${achievementsHtml(6)}
+      ${weightHtml(7)}`;
   }
 
   /* ----- Hábitos ----- */
@@ -2030,6 +2338,7 @@
       updateTabs();
     }
     Figure.start(app);
+    checkBadges();
     saveData();
     if (animate) {
       app.classList.remove("entering");
@@ -2163,6 +2472,7 @@
     ...ROUTINE_ACTIONS,
     ...LIBRARY_ACTIONS,
     ...PROGRESS_ACTIONS,
+    ...WELLBEING_ACTIONS,
     go: (el) => go(el.dataset.tab),
     start: () => {
       if (!sessionLive()) { session = null; ui.previewIndex = 0; startSession(0); }

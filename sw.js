@@ -4,7 +4,7 @@
    IMPORTANTE: cada vez que se publica un cambio, subir VERSION
    para que los celulares descarguen la versión nueva.
    ========================================================= */
-const VERSION = "mi-ritmo-v10";
+const VERSION = "mi-ritmo-v11";
 
 const ASSETS = [
   "./",
