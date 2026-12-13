@@ -2319,6 +2319,15 @@
      Modo grupo (con servidor): entrar con el correo y armar el grupo
      Lo demás de la app sigue guardado solo en el celular.
      ========================================================= */
+  // Si el archivo del grupo no cargó, la app abre igual y solo el grupo avisa del problema
+  const Cloud = window.Cloud || (() => {
+    const fail = () => Promise.reject(new Error("No se pudo cargar el modo grupo. Revisa tu internet y vuelve a abrir la app."));
+    return {
+      APP_URL: location.href.split(/[?#]/)[0], hasSession: () => false, user: async () => null, myGroup: async () => null,
+      sendCode: fail, verifyCode: fail, createGroup: fail, joinGroup: fail, leaveGroup: fail, rename: fail, deleteAccount: fail,
+      signOut: async () => {}, friendly: (e) => String(e),
+    };
+  })();
   const GROUP_KEY = "miRitmo.grupo";      // copia del grupo para mostrarlo sin esperar al servidor
   const JOIN_KEY = "miRitmo.unirse";      // código de una invitación recibida por enlace
   const GROUP_HIDE_KEY = "miRitmo.grupoOculto";
@@ -2991,6 +3000,12 @@
   // Quien ya respondió la encuesta recibe su plan semanal la primera vez
   let planNew = false;
   if (state.profile && state.profile.survey && !state.plan && !ui.survey) { buildPlan(); planNew = true; }
-  render(true);
+  try {
+    render(true);
+  } catch (e) {
+    console.error(e);
+    window.__errores && window.__errores.push(`${e.message} ${String(e.stack || "").split("\n")[1] || ""}`.trim());
+    window.__planB && window.__planB();
+  }
   if (planNew) toast("🗓️ ¡Tu plan semanal está listo!");
 })();

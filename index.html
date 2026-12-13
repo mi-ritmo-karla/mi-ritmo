@@ -12,6 +12,33 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Mi Ritmo">
   <link rel="stylesheet" href="css/styles.css">
+  <!-- Plan B: si la app no logra abrir, muestra el error y un botón para recargar (en vez de quedar en blanco) -->
+  <script>
+    window.__errores = [];
+    addEventListener("error", function (e) {
+      var t = e.target && e.target !== window ? "No cargó " + (e.target.src || e.target.href || "un archivo")
+        : (e.message || "Error") + " (" + String(e.filename || "").split("/").pop() + ":" + (e.lineno || "") + ")";
+      window.__errores.push(t);
+    }, true);
+    addEventListener("unhandledrejection", function (e) { window.__errores.push("Promesa: " + (e.reason && e.reason.message || e.reason)); });
+    window.__planB = function () {
+      var app = document.getElementById("app");
+      if (!app || app.innerHTML.trim()) return;
+      var msg = (window.__errores.join(" · ") || "Sin detalle").replace(/[<>&]/g, "");
+      app.innerHTML = '<div class="card" style="margin:24px 16px"><h2>Mi Ritmo no pudo abrir 😕</h2>' +
+        '<p class="muted" style="margin:8px 0 14px">Tus datos siguen guardados. Toca Recargar. Si vuelve a pasar, saca una captura de esta pantalla.</p>' +
+        '<p style="font-size:.8rem;word-break:break-word;background:#EFEBFF;padding:10px;border-radius:12px">' + msg + '</p>' +
+        '<button class="btn coral block" id="planBBtn" style="margin-top:14px">Recargar</button></div>';
+      document.getElementById("planBBtn").onclick = function () {
+        if (navigator.serviceWorker) navigator.serviceWorker.getRegistration().then(function (r) {
+          if (r && r.waiting) r.waiting.postMessage("SKIP_WAITING");
+          setTimeout(function () { location.reload(); }, 600);
+        }).catch(function () { location.reload(); });
+        else location.reload();
+      };
+    };
+    setTimeout(window.__planB, 4000);
+  </script>
 </head>
 <body>
   <!-- Aquí la app dibuja la pantalla activa -->
