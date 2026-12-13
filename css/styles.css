@@ -679,3 +679,49 @@ select.input { appearance: none; -webkit-appearance: none; padding-right: 40px;
   color: var(--morado); font-weight: 700; font-size: inherit;
   text-decoration: underline; text-underline-offset: 3px;
 }
+
+/* ---------- Plan semanal ---------- */
+.week-strip {
+  position: relative; display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-top: 14px;
+}
+.week-strip .wd {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 6px 0 5px; border-radius: 14px; background: rgba(255,255,255,.16); color: #fff;
+}
+.week-strip .wd b { font-size: .8rem; }
+.week-strip .wd i { font-style: normal; font-size: .95rem; line-height: 1.2; }
+.week-strip .wd.rest { opacity: .7; }
+.week-strip .wd.today { background: #fff; color: var(--texto); opacity: 1; }
+.week-strip .wd.done i { color: var(--texto); background: var(--amarillo); border-radius: 99px; width: 22px; text-align: center; font-weight: 800; }
+.card.hero .next-up { color: #fff; margin: 0 0 14px; }
+
+.plan-days { list-style: none; margin: 0; padding: 0; }
+.plan-days li + li { border-top: 1px solid var(--pista); }
+.plan-day {
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 6px;
+  background: none; border: 0; text-align: left; color: inherit; font: inherit; border-radius: 14px;
+}
+button.plan-day { cursor: pointer; }
+.plan-day.today { background: #FFF8DB; }
+.plan-day.rest { opacity: .75; }
+.pd-emoji {
+  width: 44px; height: 44px; flex: none; border-radius: 14px; background: #F4F0FF;
+  display: grid; place-items: center; font-size: 1.3rem;
+}
+.pd-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pd-info small { color: var(--morado); font-weight: 700; font-size: .8rem; text-transform: uppercase; letter-spacing: .03em; }
+.pd-info strong { font-size: 1.02rem; }
+.pd-info span { color: var(--texto-suave); font-size: .88rem; }
+.pd-go { font-size: 1.6rem; color: var(--morado); }
+
+.ex-section {
+  list-style: none; margin: 14px 0 2px; padding: 6px 12px; border-radius: 99px;
+  background: #F4F0FF; color: var(--morado); font-weight: 700; font-size: .85rem; width: fit-content;
+}
+.ex-section:first-child { margin-top: 0; }
+.badge.plan { background: #E4DBFF; margin-left: 6px; }
+
+.card.why p { margin: 0 0 8px; line-height: 1.5; }
+.card.why ul { margin: 0; padding-left: 20px; }
+.card.why li { margin-bottom: 8px; line-height: 1.45; }
+.sources a { color: var(--morado); font-weight: 600; text-underline-offset: 3px; overflow-wrap: anywhere; }

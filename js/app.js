@@ -57,13 +57,15 @@
   /* ---------- Estado de la app ---------- */
   const state = {
     profile: null, // { name, goals: { water, steps, sleep, workouts } }
-    routines: [defaultRoutine()],
+    routines: [],
+    plan: null,          // plan semanal generado con la encuesta
+    dayChoice: null,     // rutina elegida a mano para hoy: { date, routineId }
     activeRoutineId: null,
     habits: defaultHabits(),
     days: {},      // "AAAA-MM-DD": { water, steps, sleep, habitsDone: [ids] }
     history: [],   // { date, routineId, routineName, seconds }
   };
-  state.activeRoutineId = state.routines[0].id;
+  state.activeRoutineId = state.routines[0] ? state.routines[0].id : null;
 
   /* =========================================================
      Guardado en el dispositivo
@@ -91,6 +93,8 @@
       if (Array.isArray(data.habits)) state.habits = data.habits;
       if (data.days && typeof data.days === "object") state.days = data.days;
       if (Array.isArray(data.history)) state.history = data.history;
+      if (data.plan && Array.isArray(data.plan.sessions)) state.plan = data.plan;
+      if (data.dayChoice) state.dayChoice = data.dayChoice;
       state.activeRoutineId = state.routines.some((r) => r.id === data.activeRoutineId)
         ? data.activeRoutineId : (state.routines[0] ? state.routines[0].id : null);
     } catch (e) {
@@ -107,6 +111,8 @@
         profile: state.profile,
         routines: state.routines,
         activeRoutineId: state.activeRoutineId,
+        plan: state.plan,
+        dayChoice: state.dayChoice,
         habits: state.habits,
         days: state.days,
         history: state.history,
@@ -138,7 +144,7 @@
 
   // Pide al navegador que no borre los datos para liberar espacio
   function askPersistentStorage() {
-    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* opcional */ }
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* opcional */ }
   }
 
 
@@ -149,12 +155,26 @@
     if (!state.days[k]) state.days[k] = { water: 0, steps: null, sleep: null, habitsDone: [] };
     return state.days[k];
   }
-  const activeRoutine = () => state.routines.find((r) => r.id === state.activeRoutineId) || state.routines[0];
+  const weekdayIdx = (d = new Date()) => (d.getDay() + 6) % 7; // 0 = lunes
+  const routineById = (id) => state.routines.find((r) => r.id === id);
+  const planSessionOn = (day) => (state.plan ? state.plan.sessions.find((x) => x.day === day) : null);
+  // Rutina de hoy: la elegida a mano hoy; si no, la del plan; si no hay plan, la marcada como rutina del día.
+  // Devuelve null en un día de descanso del plan.
+  function activeRoutine() {
+    const c = state.dayChoice;
+    if (c && c.date === dateKey() && routineById(c.routineId)) return routineById(c.routineId);
+    if (state.plan) {
+      const ps = planSessionOn(weekdayIdx());
+      return ps ? routineById(ps.routineId) || null : null;
+    }
+    return routineById(state.activeRoutineId) || state.routines[0] || null;
+  }
+  const isRestDay = () => !!state.plan && !activeRoutine();
 
   function routineMinutes(r) {
     if (!r) return 0;
-    const work = r.exercises.reduce((s, e) => s + (e.type === "time" ? e.value : e.value * SECONDS_PER_REP), 0);
-    const rest = Math.max(0, r.exercises.length - 1) * restOf(r);
+    const work = r.exercises.reduce((s, e) => s + (e.type === "time" ? e.value : e.value * SECONDS_PER_REP) * (libOf(e) && libOf(e).perSide ? 2 : 1), 0);
+    const rest = r.exercises.slice(0, -1).reduce((s, e) => s + restAfter(r, e), 0);
     return Math.max(1, Math.round((work + rest) / 60));
   }
   const animOf = (e) => (e.anim && Figure.ANIMS[e.anim] ? e.anim : Figure.guess(e.name));
@@ -594,10 +614,12 @@
     };
     const mode = ui.survey.mode;
     ui.survey = null;
+    const changed = !state.plan || state.plan.basedOn !== planKey(survey);
+    if (changed) buildPlan();
     if (first) { ui.tab = "hoy"; askPersistentStorage(); }
     window.scrollTo({ top: 0 });
     render(true);
-    toast(mode === "edit" ? "Respuestas guardadas" : "¡Listo! Tus respuestas quedaron guardadas 💜");
+    toast(mode === "edit" ? (changed ? "Respuestas guardadas: tu plan se actualizó" : "Respuestas guardadas") : "¡Listo! Tu plan semanal está listo 💜");
   }
 
   // Días sugeridos, repartidos en la semana (0 = lunes)
@@ -707,15 +729,16 @@
 
       <article class="card hero" style="--i:0">
         <div class="hero-blob b1"></div><div class="hero-blob b2"></div>
-        <h2>Rutina del día</h2>
+        <h2>${isRestDay() ? "Hoy" : "Rutina del día"}</h2>
         ${r ? `
           <h3>${esc(r.name)}</h3>
           <p class="muted" style="position:relative">${r.exercises.length} ejercicios · ≈ ${routineMinutes(r)} min${doneToday ? " · ✅ hecha hoy" : ""}</p>
-          <div class="chips">${r.exercises.map((e) => `<span class="chip">${esc(e.name)}</span>`).join("")}</div>
+          <div class="chips">${[...new Set(r.exercises.filter((e) => !["Calentamiento", "Vuelta a la calma"].includes(e.section)).map((e) => e.name))].map((n) => `<span class="chip">${esc(n)}</span>`).join("")}</div>
           <button class="btn coral pulse block" data-action="start">${ICON.play} ${sessionLive() ? "Continuar rutina" : "Comenzar"}</button>
-          <button class="link-btn" data-action="go-routines">Cambiar o editar rutinas</button>
-        ` : `<p class="muted" style="position:relative;margin:8px 0 14px">Aún no tienes rutinas.</p>
+          <button class="link-btn" data-action="${state.plan ? "go-plan" : "go-routines"}">${state.plan ? "Ver mi plan de la semana" : "Cambiar o editar rutinas"}</button>
+        ` : isRestDay() ? restHeroHtml() : `<p class="muted" style="position:relative;margin:8px 0 14px">Aún no tienes rutinas.</p>
              <button class="btn amarillo block" data-action="routine-new">Crear rutina</button>`}
+        ${state.plan ? weekStripHtml() : ""}
       </article>
 
       <article class="card accent" style="--i:1;--acento:var(--celeste)">
@@ -758,6 +781,8 @@
   let ticker = null;
 
   const restOf = (r) => (r && Number.isFinite(r.rest) ? r.rest : REST_SECONDS);
+  // Los ejercicios del plan traen su propio descanso (más largo entre vueltas, corto al calentar)
+  const restAfter = (r, e) => (e && Number.isFinite(e.rest) ? e.rest : restOf(r));
   const sessionRoutine = () => session && state.routines.find((r) => r.id === session.routineId);
   const sessionLive = () => !!session && session.phase !== "done";
   const isTimed = () => session.phase === "rest" || sessionRoutine().exercises[session.index].type === "time";
@@ -847,7 +872,7 @@
   function afterWork(at) {
     const r = sessionRoutine();
     if (session.index >= r.exercises.length - 1) return finishSession();
-    const rest = restOf(r);
+    const rest = restAfter(r, r.exercises[session.index]);
     if (rest > 0) { session.phase = "rest"; setCountdown(rest, at); }
     else beginExercise(session.index + 1, at);
   }
@@ -992,10 +1017,21 @@
     if (ui.sub === "routines") return viewRoutines();
     if (ui.sub === "editor") return viewEditor();
     if (ui.sub === "library") return viewLibrary();
+    if (ui.sub === "plan") return viewPlan();
+    if (ui.sub === "why") return viewWhy();
     if (session && session.phase === "done") return viewDone();
 
     const s = sessionLive() ? session : null;
     const r = s ? sessionRoutine() : activeRoutine();
+    if (!s && isRestDay()) {
+      return `
+        <header class="screen-head"><div><h1 class="screen-title">Rutina</h1><p class="screen-sub">Hoy toca descanso</p></div></header>
+        ${restCardHtml(0)}
+        <div class="sheet-actions">
+          <button class="btn amarillo" data-action="plan">🗓️ Mi plan</button>
+          <button class="btn morado" data-action="library">📚 Biblioteca</button>
+        </div>`;
+    }
     if (!r || !r.exercises.length) {
       return `
         <header class="screen-head"><div><h1 class="screen-title">Rutina</h1><p class="screen-sub">Aún no tienes una rutina lista</p></div></header>
@@ -1057,7 +1093,7 @@
       </header>
 
       <article class="card timer-card ${resting ? "is-rest" : ""}" style="--i:0">
-        <span class="step-label">${resting ? "Descansa · ahora viene" : `Ejercicio ${idx + 1} de ${r.exercises.length}`}</span>
+        <span class="step-label">${resting ? (ex.section && shown.section !== ex.section ? `Descansa · ahora: ${esc(shown.section.toLowerCase())}` : "Descansa · ahora viene") : `${shown.section ? esc(shown.section) + " · " : ""}${idx + 1} de ${r.exercises.length}`}</span>
         <div class="exercise-name">${esc(shown.name)}</div>
         <p class="muted">${exerciseDetail(shown)}</p>
         <div class="exercise-visual">
@@ -1081,9 +1117,10 @@
         <h2>Ejercicios</h2>
         <ol class="ex-list">
           ${r.exercises.map((e, i) => {
+            const head = e.section && (i === 0 || r.exercises[i - 1].section !== e.section) ? `<li class="ex-section">${esc(e.section)}</li>` : "";
             const cls = s ? (i < idx || (resting && i === idx) ? "done" : i === idx ? "current" : "") : i === idx ? "current" : "";
             const pick = s ? "" : `data-action="preview" data-i="${i}" role="button" tabindex="0"`;
-            return `
+            return `${head}
             <li class="ex-item ${cls} ${s ? "" : "pickable"}" ${pick}>
               <span class="ex-num">${cls === "done" ? "✓" : i + 1}</span>
               <span class="ex-thumb">${Figure.html(animOf(e), true)}</span>
@@ -1091,9 +1128,11 @@
             </li>`;
           }).join("")}
         </ol>
-        <p class="muted" style="margin-top:10px">${restOf(r) ? `Descanso de ${restOf(r)} s entre ejercicios.` : "Sin descanso entre ejercicios."}${s ? "" : " Toca un ejercicio para empezar desde ahí."}</p>
+        <p class="muted" style="margin-top:10px">${r.exercises.some((e) => Number.isFinite(e.rest)) ? "Los descansos ya están incluidos." : restOf(r) ? `Descanso de ${restOf(r)} s entre ejercicios.` : "Sin descanso entre ejercicios."}${s ? "" : " Toca un ejercicio para empezar desde ahí."}</p>
       </article>
-      ${s ? "" : `<button class="btn morado block" data-action="library" style="--i:2">📚 Biblioteca de ejercicios</button>`}`;
+      ${s ? "" : `<div class="sheet-actions">
+        ${state.plan ? '<button class="btn amarillo" data-action="plan">🗓️ Mi plan</button>' : ""}
+        <button class="btn morado" data-action="library">📚 Biblioteca</button></div>`}`;
   }
 
   function viewDone() {
@@ -1118,6 +1157,224 @@
   }
 
   /* =========================================================
+     Plan semanal (etapa C)
+     ========================================================= */
+  // Respuestas que cambian el plan: si no cambian, el plan se mantiene
+  const planKey = (sv) => JSON.stringify([sv.level, sv.areas, sv.weekdays, sv.minutes, sv.equipment, sv.pains, sv.age >= 65, (sv.healthRisks || []).length > 0]);
+
+  function buildPlan() {
+    const sv = state.profile && state.profile.survey;
+    if (!sv) return;
+    const res = Plan.build(sv);
+    // Si hay una rutina del plan en curso, se conserva hasta que termine
+    const keep = sessionLive() ? session.routineId : null;
+    state.routines = state.routines.filter((r) => !r.plan || r.id === keep);
+    const kept = keep && routineById(keep);
+    if (kept && kept.plan) { kept.plan = false; kept.name = `${kept.name} (plan anterior)`.slice(0, 40); }
+    const byTitle = {};
+    const sessions = res.sessions.map((s) => {
+      if (!byTitle[s.title]) {
+        const routine = {
+          id: uid(), name: s.title, description: "Parte de mi plan semanal", rest: REST_SECONDS, plan: true,
+          exercises: s.exercises.map((e) => ({ id: uid(), name: e.name, type: e.type, value: e.value, anim: e.anim, libId: e.libId, section: e.section, rest: e.rest })),
+        };
+        state.routines.unshift(routine);
+        byTitle[s.title] = routine.id;
+      }
+      return { day: s.day, kind: s.kind, title: s.title, emoji: s.emoji, rounds: s.rounds, routineId: byTitle[s.title] };
+    });
+    state.plan = { createdAt: new Date().toISOString(), basedOn: planKey(sv), sessions };
+    state.dayChoice = null;
+    ui.previewIndex = 0;
+  }
+
+  const DAY_SHORT = ["L", "M", "X", "J", "V", "S", "D"];
+
+  // Próxima sesión del plan después de hoy
+  function nextPlanSession() {
+    const t = weekdayIdx();
+    for (let k = 1; k <= 7; k++) {
+      const ps = planSessionOn((t + k) % 7);
+      if (ps) return { ps, when: k === 1 ? "Mañana" : Plan.DAY_NAMES[ps.day] };
+    }
+    return null;
+  }
+
+  function weekStripHtml() {
+    const monday = mondayOf(new Date());
+    const t = weekdayIdx();
+    const doneDates = new Set(state.history.map((h) => h.date));
+    return `<div class="week-strip" role="list" aria-label="Tu semana">${DAY_SHORT.map((l, i) => {
+      const ps = planSessionOn(i);
+      const done = doneDates.has(dateKey(addDays(monday, i)));
+      const label = `${Plan.DAY_NAMES[i]}: ${ps ? ps.title : "descanso"}${done ? ", hecho" : ""}`;
+      return `<span role="listitem" class="wd ${ps ? "train" : "rest"} ${i === t ? "today" : ""} ${done ? "done" : ""}" aria-label="${label}">
+        <b>${l}</b><i>${done ? "✓" : ps ? ps.emoji : "🌙"}</i></span>`;
+    }).join("")}</div>`;
+  }
+
+  function restMessageHtml() {
+    const n = nextPlanSession();
+    return `<p class="muted" style="position:relative;margin:4px 0 12px">Descansar también es parte del progreso: así tus músculos se recuperan. Si te dan ganas de moverte, una caminata suave o unos estiramientos suman.</p>
+      ${n ? `<p class="next-up" style="position:relative">Próxima sesión: <b>${n.when} · ${esc(n.ps.title)}</b></p>` : ""}`;
+  }
+  function restHeroHtml() {
+    return `<h3>Día de descanso 🌙</h3>${restMessageHtml()}
+      <button class="btn amarillo block" data-action="go-plan">Ver mi plan</button>
+      <button class="link-btn" data-action="go-routines">Quiero entrenar igual</button>`;
+  }
+  function restCardHtml(i) {
+    return `<article class="card accent" style="--i:${i};--acento:var(--celeste)">
+      <h2>Día de descanso 🌙</h2>${restMessageHtml()}
+      <button class="btn suave block" data-action="routines">Quiero entrenar igual</button>
+    </article>`;
+  }
+
+  function planWeekMinutes() {
+    return state.plan.sessions.reduce((s, ps) => s + routineMinutes(routineById(ps.routineId)), 0);
+  }
+
+  function viewPlan() {
+    if (!state.plan) { ui.sub = null; return viewRutina(); }
+    const t = weekdayIdx();
+    const strength = state.plan.sessions.filter((x) => x.kind !== "suave").length;
+    const mins = planWeekMinutes();
+    return `
+      <header class="screen-head">
+        <button class="icon-btn" data-action="sub-close" aria-label="Volver">${ICON.back}</button>
+        <div style="flex:1"><h1 class="screen-title">Mi plan semanal</h1><p class="screen-sub">Armado con tus respuestas</p></div>
+      </header>
+      <article class="card hero" style="--i:0">
+        <div class="hero-blob b1"></div><div class="hero-blob b2"></div>
+        <h2>Tu semana</h2>
+        <h3>${state.plan.sessions.length} ${state.plan.sessions.length === 1 ? "sesión" : "sesiones"} · ≈ ${mins} min</h3>
+        <p class="muted" style="position:relative">${strength} con ejercicios de fuerza. Caminar y otras actividades también suman a los 150 minutos semanales que recomienda la OMS.</p>
+        ${weekStripHtml()}
+      </article>
+      <article class="card" style="--i:1">
+        <ul class="plan-days">
+          ${Plan.DAY_NAMES.map((name, i) => {
+            const ps = planSessionOn(i);
+            const r = ps && routineById(ps.routineId);
+            return ps && r ? `
+              <li><button type="button" class="plan-day ${i === t ? "today" : ""}" data-action="plan-day" data-day="${i}">
+                <span class="pd-emoji">${ps.emoji}</span>
+                <span class="pd-info"><small>${name}${i === t ? " · hoy" : ""}</small><strong>${esc(r.name)}</strong>
+                  <span>≈ ${routineMinutes(r)} min${ps.rounds > 1 ? ` · ${ps.rounds} vueltas` : ""}</span></span>
+                <span class="pd-go" aria-hidden="true">›</span>
+              </button></li>`
+            : `<li><div class="plan-day rest ${i === t ? "today" : ""}"><span class="pd-emoji">🌙</span>
+                <span class="pd-info"><small>${name}${i === t ? " · hoy" : ""}</small><strong>Descanso</strong></span></div></li>`;
+          }).join("")}
+        </ul>
+      </article>
+      <button class="btn coral block" data-action="why">💡 ¿Por qué este plan?</button>
+      <div class="sheet-actions" style="margin:10px 0 6px">
+        <button class="btn suave" data-action="edit-survey">✏️ Mis respuestas</button>
+        <button class="btn suave" data-action="plan-rebuild">🔄 Rehacer plan</button>
+      </div>
+      <p class="muted small-print">Si cambias tus respuestas (días, minutos, nivel, equipamiento o molestias), el plan se vuelve a armar.</p>`;
+  }
+
+  function sheetPlanDay(day) {
+    const ps = planSessionOn(day);
+    const r = ps && routineById(ps.routineId);
+    if (!r) return;
+    let last = null;
+    const rows = r.exercises.map((e) => {
+      const head = e.section !== last ? `<li class="ex-section">${esc(e.section || "Ejercicios")}</li>` : "";
+      last = e.section;
+      return `${head}<li class="ex-item"><span class="ex-thumb">${Figure.html(animOf(e), true)}</span>
+        <div class="ex-info"><strong>${esc(e.name)}</strong><span>${exerciseDetail(e)}</span></div></li>`;
+    }).join("");
+    const isToday = activeRoutine() && activeRoutine().id === r.id;
+    openSheet(`
+      <h2>${ps.emoji} ${esc(r.name)}</h2>
+      <p class="muted" style="margin:-8px 0 12px">${Plan.DAY_NAMES[day]} · ≈ ${routineMinutes(r)} min</p>
+      <ol class="ex-list">${rows}</ol>
+      <div class="sheet-actions" style="margin-top:16px">
+        ${isToday ? '<button type="button" class="btn suave" data-action="close-sheet">Cerrar</button>'
+          : `<button type="button" class="btn coral" data-action="routine-use" data-id="${r.id}">Hacerla hoy</button>`}
+        <button type="button" class="btn suave" data-action="plan-edit" data-id="${r.id}">${ICON.pencil} Editar</button>
+      </div>`);
+    Figure.start($("#sheet"));
+  }
+
+  const SOURCES = [
+    ["OMS (2020): guías de actividad física", "https://www.who.int/news/item/25-11-2020-every-move-counts-towards-better-health-says-who"],
+    ["OMS (2020): artículo científico de las guías", "https://pmc.ncbi.nlm.nih.gov/articles/PMC7719906/"],
+    ["ACSM (2009): progresión en el entrenamiento de fuerza", "https://pubmed.ncbi.nlm.nih.gov/19204579/"],
+    ["ACSM (2026): actualización sobre entrenamiento de fuerza", "https://acsm.org/wp-content/uploads/2026/03/Pronouncement-ppt-deck_resistance-training-ps.pdf"],
+    ["ACSM: evaluación antes de empezar a ejercitarse", "https://www.acsm.org/blog-detail/acsm-certified-blog/2018/02/01/exercise-preparticipation-screening-removing-barriers-initiating-exercise"],
+    ["Estudio (2023): ¿se puede bajar grasa en una sola zona?", "https://pmc.ncbi.nlm.nih.gov/articles/PMC10680576/"],
+  ];
+
+  function viewWhy() {
+    const sv = state.profile.survey;
+    const sessions = state.plan.sessions;
+    const days = sessions.map((x) => Plan.DAY_NAMES[x.day].toLowerCase());
+    const listTxt = (a) => (a.length > 1 ? `${a.slice(0, -1).join(", ")} y ${a[a.length - 1]}` : a[0] || "");
+    const lv = { principiante: 1, intermedio: 2, avanzado: 3 }[sv.level] || 1;
+    const maxR = { 1: 2, 2: 3, 3: 4 }[lv];
+    const split = sessions.some((x) => x.kind === "inferior" || x.kind === "superior");
+    const suave = sessions.some((x) => x.kind === "suave");
+    const equip = (sv.equipment || []).filter((q) => q !== "nada").map((q) => Exercises.EQUIP[q].replace(/^\S+\s/, "").toLowerCase());
+    const pains = (sv.pains || []).filter((p) => p !== "ninguna").map((p) => SURVEY.pains.find((o) => o.v === p).label.toLowerCase());
+    const areas = (sv.areas || []).filter((a) => a !== "completo").map((a) => SURVEY.areas.find((o) => o.v === a).label.toLowerCase());
+    const noJumps = lv === 1 || sv.age >= 65 || (sv.healthRisks || []).length || (sv.pains || []).some((p) => ["rodillas", "tobillos", "caderas"].includes(p));
+    const spot = ["bajar_peso", "tonificar"].includes(sv.goal) || (sv.areas || []).includes("abdomen");
+    const block = (i, emoji, title, body) => `<article class="card why" style="--i:${i}"><h2>${emoji} ${title}</h2>${body}</article>`;
+    let i = 0;
+    return `
+      <header class="screen-head">
+        <button class="icon-btn" data-action="plan" aria-label="Volver al plan">${ICON.back}</button>
+        <div style="flex:1"><h1 class="screen-title">¿Por qué este plan?</h1><p class="screen-sub">Lo armamos con tus respuestas y con guías de salud</p></div>
+      </header>
+      ${block(i++, "📅", "Tus días", `<p>Entrenas ${sessions.length} ${sessions.length === 1 ? "día" : "días"} a la semana: ${listTxt(days)}. La <b>OMS</b> recomienda ejercicios de fuerza al menos <b>2 días por semana</b>${sessions.length < 2 ? ". Con un día ya sumas; cuando quieras, agregar otro te acerca a esa recomendación" : ""}.</p>`)}
+      ${block(i++, "🧩", "Cómo es cada sesión", `<ul>
+        <li><b>Calentamiento</b> (2 a 3 min): prepara el cuerpo y las articulaciones.</li>
+        <li><b>Circuito</b>: ejercicios que usan varias articulaciones a la vez, como recomienda el <b>ACSM</b>. Se repite en vueltas.</li>
+        <li><b>Vuelta a la calma</b>: estiramientos suaves para terminar con calma.</li></ul>`)}
+      ${block(i++, "🔁", "Repeticiones y vueltas", `<p>Por tu nivel (${esc(SURVEY.level.find((o) => o.v === sv.level).label.toLowerCase())}) usamos entre <b>8 y 15 repeticiones</b> o 20 a 60 segundos por ejercicio, y hasta <b>${maxR} vueltas</b>, según los ${sv.minutes} minutos que elegiste. El ACSM recomienda empezar con 8 a 12 repeticiones e ir subiendo de a poco.</p>`)}
+      ${block(i++, "😴", "Descanso y recuperación", `<p>Un mismo grupo muscular necesita unas <b>48 horas</b> para recuperarse (ACSM).
+        ${split ? " Como entrenas días seguidos, el plan alterna entre <b>piernas, glúteos y abdomen</b> y <b>pecho, espalda y brazos</b>." : " Por eso entre tus sesiones de cuerpo completo hay al menos un día libre."}
+        ${suave ? " También incluye <b>sesiones suaves</b> de movilidad y equilibrio para que tu cuerpo descanse sin dejar de moverse." : ""}</p>
+        <p>Entre ejercicios hay descansos cortos, y uno más largo al terminar cada vuelta.</p>`)}
+      ${block(i++, "🏠", "Tus ejercicios", `<ul>
+        <li>${equip.length ? `Usamos lo que tienes: ${listTxt(equip)}.` : "Todo se hace solo con tu cuerpo."}</li>
+        ${noJumps ? "<li>Sin saltos, para cuidar tus articulaciones.</li>" : ""}
+        ${pains.length ? `<li>Como nos contaste molestias en ${listTxt(pains)}, elegimos versiones más suaves cuando existen. La ficha de cada ejercicio te avisa. Si algo duele, detente.</li>` : ""}
+        ${areas.length ? `<li>Sumamos ejercicios para las zonas que elegiste: ${listTxt(areas)}.</li>` : ""}
+        ${sv.age >= 65 ? "<li>Desde los 65 años la OMS recomienda sumar <b>equilibrio</b>: lo incluimos en cada sesión.</li>" : ""}
+      </ul>`)}
+      ${spot ? block(i++, "🎯", "Sobre bajar en una sola zona", `<p>El cuerpo no pierde grasa solo en la zona que se ejercita: la usa de forma general. Los estudios muestran que entrenar solo el abdomen, por ejemplo, no cambia mucho esa zona por sí solo. Por eso el plan trabaja <b>todo el cuerpo</b> y te invita a moverte durante la semana.</p>`) : ""}
+      ${(sv.healthRisks || []).length ? block(i++, "🩺", "Tu salud primero", `<p>Respondiste "Sí" en alguna pregunta de salud. Te recomendamos conversar con un profesional de salud antes de subir la intensidad. El plan empieza de forma suave.</p>`) : ""}
+      <article class="card why" style="--i:${i++}">
+        <h2>📚 Fuentes</h2>
+        <ul class="sources">${SOURCES.map(([t, u]) => `<li><a href="${u}" target="_blank" rel="noopener">${t}</a></li>`).join("")}</ul>
+        <p class="muted" style="margin-top:12px">Mi Ritmo es una guía general y no reemplaza la opinión de un profesional de salud. No prometemos resultados: cada cuerpo avanza a su propio ritmo 💜</p>
+      </article>`;
+  }
+
+  const PLAN_ACTIONS = {
+    plan: () => {
+      if (sessionLive()) return toast("Termina o detén la rutina para ver tu plan");
+      ui.sub = "plan";
+      window.scrollTo({ top: 0 });
+      render(true);
+    },
+    why: () => { ui.sub = "why"; window.scrollTo({ top: 0 }); render(true); },
+    "plan-day": (el) => sheetPlanDay(Number(el.dataset.day)),
+    "plan-edit": (el) => { closeSheet(); openEditor(routineById(el.dataset.id)); },
+    "plan-rebuild": () => {
+      if (!confirm("¿Volver a armar tu plan? Si editaste rutinas del plan, esos cambios se reemplazan. Tus otras rutinas y tu progreso se mantienen.")) return;
+      buildPlan();
+      render(true);
+      toast("Tu plan se volvió a armar");
+    },
+  };
+
+  /* =========================================================
      Mis rutinas y editor
      ========================================================= */
   function viewRoutines() {
@@ -1127,10 +1384,10 @@
         <div style="flex:1"><h1 class="screen-title">Mis rutinas</h1><p class="screen-sub">Elige tu rutina del día o crea una nueva</p></div>
       </header>
       ${state.routines.map((r, i) => {
-        const active = r.id === state.activeRoutineId;
+        const active = activeRoutine() && r.id === activeRoutine().id;
         return `
         <article class="card ${active ? "accent" : ""}" style="--i:${i};--acento:var(--coral)">
-          ${active ? '<span class="badge">⭐ Rutina del día</span>' : ""}
+          ${active ? '<span class="badge">⭐ Rutina de hoy</span>' : ""}${r.plan ? '<span class="badge plan">🗓️ De mi plan</span>' : ""}
           <h2>${esc(r.name)}</h2>
           <p class="muted">${r.exercises.length} ejercicios · ≈ ${routineMinutes(r)} min</p>
           <div class="sheet-actions" style="margin-top:14px">
@@ -1258,9 +1515,11 @@
     "sub-close": () => { ui.sub = null; render(true); },
     "routine-use": (el) => {
       state.activeRoutineId = el.dataset.id;
+      state.dayChoice = { date: dateKey(), routineId: el.dataset.id };
+      closeSheet();
       ui.previewIndex = 0;
       render();
-      toast("Listo: esta es tu rutina del día");
+      toast("Listo: esta es tu rutina de hoy");
     },
     "routine-edit": (el) => openEditor(state.routines.find((r) => r.id === el.dataset.id)),
     "routine-new": () => {
@@ -1599,7 +1858,7 @@
 
   function go(tab) {
     if (tab === ui.tab && state.profile) {
-      if (ui.sub === "routines" || (ui.sub === "library" && !ui.libPick)) { ui.sub = null; render(true); }
+      if (["routines", "plan", "why"].includes(ui.sub) || (ui.sub === "library" && !ui.libPick)) { ui.sub = null; render(true); }
       return;
     }
     if ((ui.sub === "editor" || ui.libPick) && !confirm("¿Salir sin guardar los cambios de la rutina?")) return;
@@ -1718,6 +1977,8 @@
       go("rutina");
     },
     "go-routines": () => { go("rutina"); ROUTINE_ACTIONS.routines(); },
+    "go-plan": () => { go("rutina"); PLAN_ACTIONS.plan(); },
+    ...PLAN_ACTIONS,
     ...SURVEY_ACTIONS,
     settings: () => openSheet(viewSettings(), null),
     "edit-survey": () => { closeSheet(); openSurvey("edit"); },
@@ -1895,5 +2156,9 @@
       svGo(missing[0], 1);
     }
   }
+  // Quien ya respondió la encuesta recibe su plan semanal la primera vez
+  let planNew = false;
+  if (state.profile && state.profile.survey && !state.plan && !ui.survey) { buildPlan(); planNew = true; }
   render(true);
+  if (planNew) toast("🗓️ ¡Tu plan semanal está listo!");
 })();
