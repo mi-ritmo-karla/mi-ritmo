@@ -28,31 +28,16 @@
   const REST_SECONDS = 15;
   const SECONDS_PER_REP = 3; // para estimar la duración de ejercicios por repeticiones
 
-  function defaultRoutine() {
-    return {
-      id: uid(),
-      name: "Cuerpo completo",
-      description: "Sin equipo",
-      rest: REST_SECONDS,
-      exercises: [
-        { id: uid(), name: "Marcha en el lugar", type: "time", value: 60, anim: "marcha" },
-        { id: uid(), name: "Sentadillas", type: "reps", value: 12, anim: "sentadilla" },
-        { id: uid(), name: "Flexiones en pared", type: "reps", value: 10, anim: "flexion_pared" },
-        { id: uid(), name: "Puente de glúteos", type: "reps", value: 12, anim: "puente" },
-        { id: uid(), name: "Estiramiento", type: "time", value: 60, anim: "estiramiento" },
-      ],
-    };
-  }
   const HABIT_COLORS = ["#FFE1D9", "#D6F6FC", "#FFF3C4", "#FFE0F2"];
   function defaultHabits() {
     return [
       { id: uid(), name: "Tomar agua", icon: "💧" },
       { id: uid(), name: "Dormir bien", icon: "🌙" },
-      { id: uid(), name: "Caminar", icon: "🚶‍♀️" },
-      { id: uid(), name: "Estirar", icon: "🧘‍♀️" },
+      { id: uid(), name: "Caminar", icon: "🚶" },
+      { id: uid(), name: "Estirar", icon: "🧘" },
     ];
   }
-  const HABIT_EMOJIS = ["💧", "🌙", "🚶‍♀️", "🧘‍♀️", "🍎", "🥗", "📖", "☀️", "🧠", "💊", "🦷", "🚴‍♀️", "🏃‍♀️", "😴", "🎵", "✨"];
+  const HABIT_EMOJIS = ["💧", "🌙", "🚶", "🧘", "🍎", "🥗", "📖", "☀️", "🧠", "💊", "🦷", "🚴", "🏃", "😴", "🎵", "✨"];
 
   /* ---------- Estado de la app ---------- */
   const state = {
@@ -270,7 +255,7 @@
       { v: "musculo", emoji: "💪", label: "Ganar músculo", desc: "Ponerme más fuerte" },
       { v: "tonificar", emoji: "✨", label: "Tonificar / estar en forma", desc: "Sentirme más firme y con energía" },
       { v: "resistencia", emoji: "🫀", label: "Mejorar la resistencia", desc: "Cansarme menos en el día a día" },
-      { v: "moverme", emoji: "🚶‍♀️", label: "Moverme más", desc: "Pasar menos tiempo sin moverme" },
+      { v: "moverme", emoji: "🚶", label: "Moverme más", desc: "Pasar menos tiempo sin moverme" },
       { v: "bienestar", emoji: "🌈", label: "Sentirme mejor conmigo", desc: "Ánimo, autoestima y bienestar" },
     ],
     level: [
@@ -1050,7 +1035,7 @@
     if (!r || !r.exercises.length) {
       return `
         <header class="screen-head"><div><h1 class="screen-title">Rutina</h1><p class="screen-sub">Aún no tienes una rutina lista</p></div></header>
-        <article class="card empty-state" style="--i:0"><div class="emoji">🏋️‍♀️</div>
+        <article class="card empty-state" style="--i:0"><div class="emoji">🏋️</div>
           <h2>Crea tu primera rutina</h2><p class="muted" style="margin-bottom:16px">Elige ejercicios por tiempo o por repeticiones.</p>
           <button class="btn coral block" data-action="routine-new">+ Nueva rutina</button>
           ${state.routines.length ? '<button class="btn suave block" data-action="routines" style="margin-top:10px">Mis rutinas</button>' : ""}
