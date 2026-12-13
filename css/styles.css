@@ -786,3 +786,4 @@ button.plan-day { cursor: pointer; }
 .w-list li:last-child { border-bottom: 0; }
 .icon-btn.small { width: 44px; height: 44px; }
 .icon-btn.small svg { width: 20px; height: 20px; }
+.sheet:focus { outline: none; }

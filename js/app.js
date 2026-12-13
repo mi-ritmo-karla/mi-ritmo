@@ -1768,7 +1768,8 @@
       render();
       const inputs = app.querySelectorAll('[data-bind="ex.name"]');
       const last = inputs[inputs.length - 1];
-      if (last) { last.scrollIntoView({ block: "center", behavior: "smooth" }); last.focus({ preventScroll: true }); }
+      // Solo se acerca al campo nuevo: el teclado se abre cuando la persona toca donde quiere escribir
+      if (last) last.scrollIntoView({ block: "center", behavior: "smooth" });
     },
   };
 
@@ -2363,8 +2364,11 @@
     if (form && onSubmit) {
       form.addEventListener("submit", (e) => { e.preventDefault(); onSubmit(new FormData(form), form); });
     }
-    const first = sheet.querySelector("input");
-    if (first) setTimeout(() => first.focus(), 250);
+    // No se abre el teclado solo: aparece cuando la persona toca el campo.
+    // El foco va a la hoja (no a un campo), para quien usa lector de pantalla o teclado.
+    sheet.scrollTop = 0;
+    sheet.setAttribute("tabindex", "-1");
+    sheet.focus({ preventScroll: true });
   }
   function closeSheet() {
     $("#sheet").hidden = true;
