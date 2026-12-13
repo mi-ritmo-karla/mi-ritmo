@@ -1,10 +1,11 @@
 /* =========================================================
-   Mi Ritmo — conexión con el servidor del modo grupo (Supabase)
-   Solo se usa para el grupo. Todo lo demás sigue guardado
-   únicamente en el celular.
+   Mi Ritmo — conexión con el servidor (Supabase)
+   Se usa para la cuenta (respaldo de los datos de cada persona)
+   y para el modo grupo. La app funciona sin internet y guarda
+   los cambios en la cuenta cuando vuelve la conexión.
    La clave de abajo es pública: está pensada para ir dentro de la app.
    Lo que cada persona puede ver lo deciden las reglas del servidor
-   (supabase/g1-grupos.sql).
+   (supabase/g1-grupos.sql y supabase/cuenta.sql).
    ========================================================= */
 (function () {
   "use strict";
@@ -52,6 +53,7 @@
     if (/grupo_lleno/.test(m)) return "Ese grupo ya tiene 5 personas.";
     if (/codigo_invalido/.test(m)) return "No encontramos un grupo con ese código. Revísalo.";
     if (/expired|invalid.*(otp|token)|token.*(invalid|expired)/i.test(m)) return "El código no es correcto o ya venció. Pide uno nuevo.";
+    if (/muy_grande/.test(m)) return "Tus datos son demasiado grandes para guardarlos en la cuenta.";
     if (/security purposes|rate limit|too many/i.test(m)) return "Espera un minuto antes de pedir otro código.";
     if (/email.*invalid|invalid.*email|validate email/i.test(m)) return "Revisa que el correo esté bien escrito.";
     if (/sin_internet|Failed to fetch|NetworkError|network/i.test(m)) return "No hay conexión a internet. Inténtalo de nuevo.";
@@ -94,6 +96,14 @@
       try { const c = await load(); await c.auth.signOut({ scope: "local" }); } catch (e) { /* nada */ }
       try { localStorage.removeItem("miRitmo.nube"); } catch (e) { /* nada */ }
     },
+
+    // Todos los datos de la app guardados en la cuenta (o null si aún no hay)
+    async loadData() {
+      const rows = await call((c) => c.from("user_data").select("data,updated_at").limit(1));
+      return rows.length ? rows[0] : null;
+    },
+    // Guarda solo si nadie guardó entremedio desde otro aparato (si no, ok=false)
+    saveData: (data, base) => call((c) => c.rpc("save_data", { p_data: data, p_base: base })),
 
     // Mi grupo con sus integrantes (o null si no estoy en uno)
     async myGroup() {

@@ -1,9 +1,9 @@
 # Mi Ritmo
 
-App personal de ejercicios y bienestar. Es gratis, sin cuentas, sin publicidad y sin funciones bloqueadas.
+App personal de ejercicios y bienestar. Es gratis, sin publicidad y sin funciones bloqueadas.
 
 - Se instala en el celular (PWA) y funciona sin internet.
-- Tus datos se guardan solo en tu dispositivo.
+- Se entra con el correo (un código, sin contraseña). Los datos se guardan en el celular y se respaldan en la cuenta de cada persona (Supabase), para no perderlos y usarlos en más de un aparato.
 - Está hecha con HTML, CSS y JavaScript, sin herramientas de compilación.
 
 ## Qué hace
@@ -15,6 +15,8 @@ App personal de ejercicios y bienestar. Es gratis, sin cuentas, sin publicidad y
 - **Bienestar:** ánimo del día, logros personales y por constancia, y peso e IMC opcionales. No se puede fijar una meta de peso bajo el rango saludable.
 - **Temporizador:** sonido, vibración, descansos y pantalla siempre encendida.
 - **Hábitos:** agua, pasos y sueño.
+- **Grupo:** hasta 5 personas. Se invita por WhatsApp con un enlace o un código. Solo se comparte el nombre, los días y los ejercicios del plan.
+- **Música:** un botón abre Spotify o la playlist guardada en Ajustes.
 
 Mi Ritmo es una guía general: no reemplaza a un profesional de salud ni promete resultados.
 
@@ -28,6 +30,9 @@ Mi Ritmo es una guía general: no reemplaza a un profesional de salud ni promete
 | `js/exercises.js` | La biblioteca de ejercicios |
 | `js/plan.js` | Cómo se arma el plan semanal |
 | `js/app.js` | Las pantallas, el temporizador y el guardado |
+| `js/cloud.js` | La conexión con Supabase (cuenta y grupo) |
+| `js/vendor/supabase.js` | La librería de Supabase |
+| `supabase/*.sql` | Las tablas y reglas de privacidad del servidor |
 | `sw.js` | El modo sin internet |
 
 ## Probar en el computador

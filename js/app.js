@@ -1,7 +1,8 @@
 /* =========================================================
    Mi Ritmo — lógica de la app
-   Los datos se guardan solo en este dispositivo (localStorage):
-   no hay cuentas ni servidor.
+   Los datos se guardan en el celular (localStorage), así la app
+   funciona sin internet, y se respaldan en la cuenta de cada persona
+   (Supabase) cuando hay conexión.
    ========================================================= */
 (function () {
   "use strict";
@@ -63,6 +64,8 @@
   const SESSION_KEY = "miRitmo.sesion";
   const DATA_VERSION = 2; // v2: se agrega la encuesta inicial (profile.survey)
   let saveWarned = false;
+  let savedAt = null;   // cuándo cambiaron los datos por última vez
+  let lastJson = null;  // para saber si algo cambió de verdad
 
   // Si en el futuro cambia la forma de los datos, aquí se actualizan los guardados antiguos
   function migrate(data) {
@@ -72,48 +75,70 @@
     return data;
   }
 
+  // Pone en la app los datos guardados (del celular o de la cuenta)
+  function applyDoc(raw) {
+    const data = migrate(raw);
+    state.profile = null; state.routines = []; state.plan = null; state.dayChoice = null;
+    state.progress = { values: {}, swaps: {} }; state.wins = []; state.badges = null; state.weight = null;
+    state.habits = defaultHabits(); state.days = {}; state.history = [];
+    if (data.profile && data.profile.goals) state.profile = data.profile;
+    if (Array.isArray(data.routines)) state.routines = data.routines;
+    if (Array.isArray(data.habits)) state.habits = data.habits;
+    if (data.days && typeof data.days === "object") state.days = data.days;
+    if (Array.isArray(data.history)) state.history = data.history;
+    if (data.plan && Array.isArray(data.plan.sessions)) state.plan = data.plan;
+    if (data.dayChoice) state.dayChoice = data.dayChoice;
+    if (data.progress && data.progress.values && data.progress.swaps) state.progress = data.progress;
+    if (Array.isArray(data.wins)) state.wins = data.wins;
+    if (data.badges && typeof data.badges === "object") state.badges = data.badges;
+    if (data.weight && Array.isArray(data.weight.entries)) state.weight = data.weight;
+    state.activeRoutineId = state.routines.some((r) => r.id === data.activeRoutineId)
+      ? data.activeRoutineId : (state.routines[0] ? state.routines[0].id : null);
+    savedAt = data.savedAt || null;
+    lastJson = state.profile ? JSON.stringify(snapshot()) : null;
+  }
+
   function loadData() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
-      const data = migrate(JSON.parse(raw));
-      if (data.profile && data.profile.goals) state.profile = data.profile;
-      if (Array.isArray(data.routines)) state.routines = data.routines;
-      if (Array.isArray(data.habits)) state.habits = data.habits;
-      if (data.days && typeof data.days === "object") state.days = data.days;
-      if (Array.isArray(data.history)) state.history = data.history;
-      if (data.plan && Array.isArray(data.plan.sessions)) state.plan = data.plan;
-      if (data.dayChoice) state.dayChoice = data.dayChoice;
-      if (data.progress && data.progress.values && data.progress.swaps) state.progress = data.progress;
-      if (Array.isArray(data.wins)) state.wins = data.wins;
-      if (data.badges && typeof data.badges === "object") state.badges = data.badges;
-      if (data.weight && Array.isArray(data.weight.entries)) state.weight = data.weight;
-      state.activeRoutineId = state.routines.some((r) => r.id === data.activeRoutineId)
-        ? data.activeRoutineId : (state.routines[0] ? state.routines[0].id : null);
+      applyDoc(JSON.parse(raw));
     } catch (e) {
       console.error("No se pudieron leer los datos guardados", e);
     }
   }
 
+  function snapshot() {
+    return {
+      version: DATA_VERSION,
+      profile: state.profile,
+      routines: state.routines,
+      activeRoutineId: state.activeRoutineId,
+      plan: state.plan,
+      dayChoice: state.dayChoice,
+      progress: state.progress,
+      wins: state.wins,
+      badges: state.badges,
+      weight: state.weight,
+      habits: state.habits,
+      days: state.days,
+      history: state.history,
+    };
+  }
+
+  // Lo que se guarda en el celular y en la cuenta
+  function currentDoc() { return { ...snapshot(), savedAt }; }
+
   function saveData() {
     if (!state.profile) return; // aún no termina la bienvenida
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        version: DATA_VERSION,
-        savedAt: new Date().toISOString(),
-        profile: state.profile,
-        routines: state.routines,
-        activeRoutineId: state.activeRoutineId,
-        plan: state.plan,
-        dayChoice: state.dayChoice,
-        progress: state.progress,
-        wins: state.wins,
-        badges: state.badges,
-        weight: state.weight,
-        habits: state.habits,
-        days: state.days,
-        history: state.history,
-      }));
+      const json = JSON.stringify(snapshot());
+      if (json !== lastJson) {
+        lastJson = json;
+        savedAt = new Date().toISOString();
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(currentDoc()));
+        dataChanged(); // avisa a la cuenta que hay algo nuevo que guardar
+      }
       if (sessionLive()) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
       else localStorage.removeItem(SESSION_KEY);
     } catch (e) {
@@ -241,12 +266,10 @@
           <button type="button" class="btn suave block" data-action="group-open" style="margin-top:14px">Abrir mi grupo</button>
         </div>
         <div class="card">
-          ${isInstalled() ? '<p class="muted" style="margin-bottom:14px">✅ Mi Ritmo está instalada en este dispositivo.</p>'
-            : '<button type="button" class="btn morado block" data-action="install" style="margin-bottom:16px">📲 Instalar en este celular</button>'}
-          <h2>Tus datos</h2>
-          <p class="muted">Se guardan solo en este dispositivo. Nadie más puede verlos.${group ? " Si estás en un grupo, ahí se comparte solo lo que se explica en Mi grupo." : ""}</p>
-          <button type="button" class="btn peligro block" data-action="reset-all" style="margin-top:14px">Borrar todos mis datos</button>
+          ${isInstalled() ? '<p class="muted" style="margin:0">✅ Mi Ritmo está instalada en este dispositivo.</p>'
+            : '<button type="button" class="btn morado block" data-action="install">📲 Instalar en este celular</button>'}
         </div>
+        ${accountCardHtml()}
       </section>`;
   }
 
@@ -415,7 +438,7 @@
           body: `
             <ul class="intro-list">
               <li>🎯 Un plan según tu objetivo, tu tiempo y tu lugar</li>
-              <li>🔒 Tus respuestas se guardan solo en este dispositivo</li>
+              <li>🔒 Tus respuestas se guardan en tu cuenta. Solo tú puedes verlas</li>
               <li>✏️ Puedes cambiarlas cuando quieras desde Ajustes</li>
               <li>💜 Sin dietas extremas ni comparaciones: aquí cada avance cuenta</li>
             </ul>`,
@@ -2323,7 +2346,7 @@
   const Cloud = window.Cloud || (() => {
     const fail = () => Promise.reject(new Error("No se pudo cargar el modo grupo. Revisa tu internet y vuelve a abrir la app."));
     return {
-      APP_URL: location.href.split(/[?#]/)[0], hasSession: () => false, user: async () => null, myGroup: async () => null,
+      APP_URL: location.href.split(/[?#]/)[0], hasSession: () => !!readLocal("miRitmo.nube"), user: async () => null, myGroup: async () => null,
       sendCode: fail, verifyCode: fail, createGroup: fail, joinGroup: fail, leaveGroup: fail, rename: fail, deleteAccount: fail,
       signOut: async () => {}, friendly: (e) => String(e),
     };
@@ -2435,7 +2458,7 @@
     <ul class="grp-share">
       <li><b>Se comparte:</b> el nombre que elijas, los días que entrenas, los ejercicios de tu plan y si ya entrenaste hoy.</li>
       <li><b>Nunca se comparte:</b> tus respuestas de salud, peso, ánimo, molestias ni hábitos.</li>
-      <li>Tu correo solo sirve para entrar. Las demás personas no lo ven.</li>
+      <li>Las demás personas del grupo no ven tu correo.</li>
     </ul>`;
 
   function viewGroup() {
@@ -2510,7 +2533,7 @@
           </label>
           <button class="btn ${pendingJoin ? "suave" : "coral"} block" type="submit" ${busy}>Crear grupo</button>
         </form>
-        ${groupAccountHtml(busy)}`;
+`;
     }
 
     // 3) En un grupo
@@ -2542,17 +2565,9 @@
         <h2>Tu privacidad</h2>
         ${SHARED_INFO}
         <button class="btn peligro block" data-action="group-leave" style="margin-top:14px" ${busy}>Salir del grupo</button>
-      </article>
-      ${groupAccountHtml(busy)}`;
+      </article>`;
   }
 
-  function groupAccountHtml(busy) {
-    return `
-      <div class="grp-links" style="margin-bottom:24px">
-        <button type="button" class="text-link" data-action="group-signout" ${busy}>Cerrar sesión</button>
-        <button type="button" class="text-link danger" data-action="group-delete" ${busy}>Borrar mi cuenta del grupo</button>
-      </div>`;
-  }
 
   async function sendGroupCode(email) {
     await groupBusy(async () => {
@@ -2617,21 +2632,282 @@
       if (!confirm(`¿Salir de "${group.name}"? Se borra lo que compartías con el grupo.`)) return;
       groupBusy(async () => { await Cloud.leaveGroup(); saveGroup(null); toast("Saliste del grupo"); });
     },
-    "group-signout": () => groupBusy(async () => {
-      await Cloud.signOut(); saveGroup(null); ui.grp.step = "email";
-      toast("Cerraste sesión. Sigues en tu grupo y puedes volver a entrar.");
-    }),
-    "group-delete": () => {
-      if (!confirm("¿Borrar tu cuenta del grupo? Sales del grupo y se borran tu correo y lo que compartías del servidor. Tus rutinas y tu progreso siguen en este celular.")) return;
-      groupBusy(async () => {
-        await Cloud.deleteAccount(); saveGroup(null); ui.grp.step = "email"; ui.grp.email = "";
-        toast("Tu cuenta del grupo se borró");
-      });
-    },
   };
 
   // Al abrir la app, se actualiza el grupo en silencio
   if (Cloud.hasSession() && navigator.onLine) setTimeout(() => refreshGroup(true), 1500);
+
+  /* =========================================================
+     Cuenta: entrar con el correo y respaldar los datos
+     La app siempre trabaja con la copia del celular (funciona sin
+     internet) y la guarda en la cuenta cuando hay conexión.
+     ========================================================= */
+  const SYNC_KEY = "miRitmo.sync"; // { owner: id de la cuenta, base: versión en la cuenta, dirty: cambios por subir }
+  let sync = { owner: null, base: null, dirty: false };
+  try { sync = { ...sync, ...JSON.parse(readLocal(SYNC_KEY) || "{}") }; } catch (e) { /* nada */ }
+  const writeSync = () => writeLocal(SYNC_KEY, JSON.stringify(sync));
+  let syncState = "idle"; // idle | saving | ok | offline | error
+  let pushTimer = null, pushing = false, edits = 0, lastPull = 0;
+  ui.login = { step: "email", email: "", busy: false, msg: "" };
+
+  // Se llama cada vez que cambian los datos
+  function dataChanged() {
+    edits++;
+    if (!Cloud.hasSession()) return;
+    sync.dirty = true; writeSync();
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(pushNow, 2500);
+  }
+
+  async function pushNow() {
+    clearTimeout(pushTimer);
+    if (!Cloud.hasSession() || !state.profile || !sync.dirty) return;
+    if (!navigator.onLine) { syncState = "offline"; return; }
+    if (pushing) { pushTimer = setTimeout(pushNow, 2000); return; }
+    pushing = true; syncState = "saving";
+    const v = edits;
+    try {
+      const r = await Cloud.saveData(currentDoc(), sync.base);
+      if (r && r.ok) {
+        sync.base = r.updated_at;
+        if (v === edits) sync.dirty = false;
+        writeSync();
+        syncState = "ok";
+      } else {
+        // Se guardó algo desde otro aparato: se juntan ambos cambios
+        pushing = false;
+        await pullNow(true);
+        return;
+      }
+    } catch (e) {
+      syncState = navigator.onLine ? "error" : "offline";
+      console.warn("No se pudo guardar en la cuenta", e.raw || e);
+    }
+    pushing = false;
+    if (sync.dirty && v !== edits) pushTimer = setTimeout(pushNow, 2000);
+  }
+
+  // Trae los datos de la cuenta. Si también hay cambios en este celular, se juntan.
+  async function pullNow(force) {
+    if (!Cloud.hasSession() || !navigator.onLine) return;
+    lastPull = Date.now();
+    try {
+      const row = await Cloud.loadData();
+      if (!row) { // cuenta nueva: se sube lo que hay en el celular
+        sync.base = null;
+        if (state.profile) { sync.dirty = true; writeSync(); await pushNow(); }
+        return;
+      }
+      if (!force && row.updated_at === sync.base) { syncState = sync.dirty ? syncState : "ok"; if (sync.dirty) pushNow(); return; }
+      const doc = sync.dirty && state.profile ? mergeDocs(currentDoc(), row.data) : row.data;
+      const before = lastJson;
+      applyDoc(doc);
+      writeLocal(STORAGE_KEY, JSON.stringify(currentDoc()));
+      sync.base = row.updated_at;
+      writeSync();
+      syncState = "ok";
+      if (sync.dirty) await pushNow();
+      if (before !== lastJson && !ui.survey) render();
+    } catch (e) {
+      syncState = navigator.onLine ? "error" : "offline";
+      console.warn("No se pudieron traer los datos de la cuenta", e.raw || e);
+    }
+  }
+
+  // Junta los datos de dos aparatos sin perder entrenamientos, días ni logros.
+  // Para lo demás (rutinas, plan, encuesta...) queda lo que se cambió más recientemente.
+  function mergeDocs(a, b) {
+    const newer = String(a.savedAt || "") >= String(b.savedAt || "") ? a : b;
+    const older = newer === a ? b : a;
+    const byKey = (lists, key) => {
+      const m = new Map();
+      lists.forEach((l) => (l || []).forEach((x) => m.set(key(x), x)));
+      return [...m.values()];
+    };
+    const out = { ...newer };
+    out.history = byKey([older.history, newer.history], (h) => `${h.date}|${h.routineId}|${h.seconds}`)
+      .sort((x, y) => String(x.date).localeCompare(String(y.date)));
+    out.wins = byKey([older.wins, newer.wins], (w) => w.id || `${w.date}|${w.text}`);
+    out.days = { ...(older.days || {}) };
+    Object.entries(newer.days || {}).forEach(([d, v]) => {
+      const o = out.days[d] || {};
+      out.days[d] = { ...o, ...v, habitsDone: [...new Set([...(o.habitsDone || []), ...(v.habitsDone || [])])] };
+    });
+    if (older.badges || newer.badges) out.badges = { ...(older.badges || {}), ...(newer.badges || {}) };
+    if (newer.weight && older.weight) {
+      out.weight = { ...newer.weight, entries: byKey([older.weight.entries, newer.weight.entries], (w) => w.date)
+        .sort((x, y) => String(x.date).localeCompare(String(y.date))) };
+    }
+    return out;
+  }
+
+  // Al entrar con el correo
+  async function afterLogin() {
+    const u = await Cloud.user();
+    if (!u) throw new Error("Tu sesión terminó. Vuelve a entrar con tu correo.");
+    if (sync.owner && sync.owner !== u.id) {
+      // Los datos de este celular eran de otra cuenta: no se mezclan
+      applyDoc({});
+      [STORAGE_KEY, SESSION_KEY, GROUP_KEY].forEach((k) => writeLocal(k, null));
+      session = null;
+      saveGroup(null);
+      sync = { owner: null, base: null, dirty: false };
+    }
+    sync.owner = u.id;
+    sync.email = u.email;
+    sync.dirty = !!state.profile; // lo que había en el celular se sube a la cuenta
+    sync.base = null;
+    writeSync();
+    await pullNow(true);
+    refreshGroup(true);
+  }
+
+  const PRIVACY_INFO = `
+    <ul class="grp-share">
+      <li><b>Qué se guarda:</b> todo lo que anotas en Mi Ritmo: rutinas, plan, progreso, hábitos, ánimo, peso y tus respuestas de salud.</li>
+      <li><b>Para qué:</b> para que no pierdas nada si cambias de celular y puedas usarla en más de un aparato.</li>
+      <li><b>Dónde:</b> en un servidor de Supabase en São Paulo (Brasil). Solo tú puedes entrar a tus datos con tu correo. La persona que administra Mi Ritmo puede acceder a la base de datos para mantenerla, pero no la usa para nada más ni la comparte.</li>
+      <li><b>Sin publicidad:</b> Mi Ritmo es gratis y no vende ni comparte tus datos.</li>
+      <li><b>Tú decides:</b> puedes borrar tu cuenta y todos tus datos cuando quieras desde Ajustes.</li>
+    </ul>`;
+
+  function viewLogin() {
+    const L = ui.login;
+    const busy = L.busy ? "disabled" : "";
+    const msg = L.msg ? `<p class="grp-msg" role="alert">${esc(L.msg)}</p>` : "";
+    const hasLocal = !!state.profile;
+    if (L.step === "code") {
+      return `
+        <section class="welcome login">
+          <img class="login-logo" src="icons/icon-192.png" alt="" width="72" height="72">
+          <h1 class="screen-title">Revisa tu correo</h1>
+          <form class="card" data-login-form="code" autocomplete="off">
+            <p style="margin:0 0 6px">Enviamos un código a <b>${esc(L.email)}</b> desde <b>Mi Ritmo</b>.</p>
+            <p class="muted" style="margin:0 0 14px">Si no lo ves en unos minutos, revisa <b>Spam</b> o <b>Promociones</b>.</p>
+            <label class="field"><span>Código</span>
+              <input class="input big-input grp-otp" name="token" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required placeholder="123456">
+            </label>
+            ${msg}
+            <button class="btn coral block" type="submit" ${busy}>${L.busy ? "Revisando…" : "Entrar"}</button>
+            <div class="grp-links">
+              <button type="button" class="text-link" data-action="login-resend" ${busy}>Enviar otro código</button>
+              <button type="button" class="text-link" data-action="login-email" ${busy}>Usar otro correo</button>
+            </div>
+          </form>
+        </section>`;
+    }
+    return `
+      <section class="welcome login">
+        <img class="login-logo" src="icons/icon-192.png" alt="" width="72" height="72">
+        <h1 class="screen-title">${hasLocal ? "Ahora Mi Ritmo tiene cuenta" : "Te damos la bienvenida a Mi Ritmo"}</h1>
+        <p class="screen-sub" style="margin-bottom:18px">${hasLocal
+          ? "Entra con tu correo. Todo lo que tienes en este celular se guarda en tu cuenta, así no lo pierdes nunca."
+          : "Entra con tu correo para guardar tu progreso y usarlo en cualquier aparato. Sin contraseña: te mandamos un código."}</p>
+        <form class="card" data-login-form="email">
+          <label class="field"><span>Tu correo</span>
+            <input class="input" name="email" type="email" inputmode="email" autocomplete="email" required maxlength="120" value="${esc(L.email)}" placeholder="tucorreo@ejemplo.com">
+          </label>
+          <label class="check-row">
+            <input type="checkbox" name="consent" required>
+            <span>Acepto que mis datos, incluidas mis respuestas de salud, se guarden en mi cuenta de Mi Ritmo.</span>
+          </label>
+          <details class="privacy"><summary>🔒 Qué se guarda y dónde</summary>${PRIVACY_INFO}</details>
+          ${msg}
+          <button class="btn coral block" type="submit" ${busy}>${L.busy ? "Enviando…" : "Enviarme un código"}</button>
+        </form>
+        <p class="muted" style="text-align:center;font-size:.9rem">Necesitas internet solo para entrar. Después Mi Ritmo funciona también sin conexión.</p>
+      </section>`;
+  }
+
+  async function loginBusy(task) {
+    if (ui.login.busy) return;
+    ui.login.busy = true; ui.login.msg = ""; render();
+    try { await task(); } catch (e) { ui.login.msg = e.message; }
+    ui.login.busy = false;
+    render(true);
+  }
+
+  async function sendLoginCode(email) {
+    await loginBusy(async () => {
+      await Cloud.sendCode(email);
+      ui.login.email = email;
+      ui.login.step = "code";
+      toast("📩 Te enviamos un código");
+    });
+  }
+
+  const LOGIN_FORMS = {
+    email: (fd) => sendLoginCode(String(fd.get("email")).trim().toLowerCase()),
+    code: (fd) => loginBusy(async () => {
+      await Cloud.verifyCode(ui.login.email, String(fd.get("token")).replace(/\s/g, ""));
+      ui.login.step = "email";
+      await afterLogin();
+      toast(state.profile ? "✅ ¡Listo! Tus datos están en tu cuenta" : "✅ ¡Listo, entraste!");
+    }),
+  };
+
+  document.addEventListener("submit", (e) => {
+    const kind = e.target.dataset && e.target.dataset.loginForm;
+    if (!kind) return;
+    e.preventDefault();
+    LOGIN_FORMS[kind](new FormData(e.target));
+  });
+
+  function syncLabel() {
+    if (sync.dirty) return navigator.onLine ? "⏳ Guardando cambios en tu cuenta…" : "📴 Sin internet: tus cambios se guardan en la cuenta al volver la conexión.";
+    if (syncState === "error") return "⚠️ No se pudo guardar en la cuenta. Se intentará de nuevo.";
+    return "✅ Todo guardado en tu cuenta.";
+  }
+
+  function accountCardHtml() {
+    return `
+      <div class="card">
+        <h2>Tu cuenta</h2>
+        <p style="margin:8px 0 4px;word-break:break-all"><b>${esc(sync.email || "")}</b></p>
+        <p class="muted">${syncLabel()}</p>
+        <details class="privacy"><summary>🔒 Qué se guarda y dónde</summary>${PRIVACY_INFO}</details>
+        <button type="button" class="btn suave block" data-action="account-signout" style="margin-top:14px">Cerrar sesión</button>
+        <button type="button" class="btn peligro block" data-action="reset-all" style="margin-top:10px">Borrar mi cuenta y todos mis datos</button>
+      </div>`;
+  }
+
+  function wipeLocalAndReload() {
+    session = null;
+    stopTicker();
+    state.profile = null; // evita que se vuelva a guardar al recargar
+    [STORAGE_KEY, SESSION_KEY, SYNC_KEY, GROUP_KEY, JOIN_KEY, GROUP_HIDE_KEY].forEach((k) => writeLocal(k, null));
+    location.reload();
+  }
+
+  const ACCOUNT_ACTIONS = {
+    "login-email": () => { ui.login.step = "email"; ui.login.msg = ""; render(); },
+    "login-resend": () => sendLoginCode(ui.login.email),
+    "account-signout": async () => {
+      if (sync.dirty) await pushNow();
+      if (sync.dirty && !confirm("Hay cambios que aún no se guardan en tu cuenta (falta internet). Si cierras sesión se perderán. ¿Cerrar sesión igual?")) return;
+      if (!sync.dirty && !confirm("¿Cerrar sesión? Tus datos quedan guardados en tu cuenta y se borran de este aparato.")) return;
+      await Cloud.signOut();
+      wipeLocalAndReload();
+    },
+    "reset-all": async () => {
+      if (!navigator.onLine) return toast("Necesitas internet para borrar tu cuenta");
+      if (!confirm("¿Borrar tu cuenta y TODOS tus datos? Se borran tus rutinas, hábitos, progreso y salud, de este aparato y del servidor. También sales de tu grupo.")) return;
+      if (!confirm("Esta acción no se puede deshacer. ¿Seguro?")) return;
+      try {
+        await Cloud.deleteAccount();
+      } catch (e) {
+        return toast(e.message);
+      }
+      wipeLocalAndReload();
+    },
+  };
+
+  // Mantener la cuenta al día
+  window.addEventListener("online", () => { pullNow(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { if (sync.dirty) pushNow(); }
+    else if (Date.now() - lastPull > 30000) pullNow();
+  });
 
   /* =========================================================
      Dibujar y navegar
@@ -2641,6 +2917,12 @@
 
   function render(animate = false) {
     const tabbar = $("#tabbar");
+    if (!Cloud.hasSession()) {
+      // Primero se entra con el correo
+      tabbar.hidden = true;
+      app.innerHTML = viewLogin();
+      return;
+    }
     if (!state.profile && !ui.survey) {
       ui.survey = { mode: "new", step: "intro", a: newSurveyAnswers(), editing: null, dir: 1 };
     }
@@ -2803,6 +3085,7 @@
     ...PROGRESS_ACTIONS,
     ...WELLBEING_ACTIONS,
     ...GROUP_ACTIONS,
+    ...ACCOUNT_ACTIONS,
     go: (el) => go(el.dataset.tab),
     start: () => {
       if (!sessionLive()) { session = null; ui.previewIndex = 0; startSession(0); }
@@ -2815,21 +3098,6 @@
     settings: () => openSheet(viewSettings(), null),
     "edit-survey": () => { closeSheet(); openSurvey("edit"); },
     "close-sheet": closeSheet,
-    "reset-all": async () => {
-      if (!confirm("¿Borrar TODOS tus datos? Se perderán tus rutinas, hábitos y progreso.")) return;
-      if (!confirm(Cloud.hasSession() ? "Esta acción no se puede deshacer y también te saca de tu grupo. ¿Seguro?" : "Esta acción no se puede deshacer. ¿Seguro?")) return;
-      if (Cloud.hasSession()) {
-        // Sale del grupo y cierra sesión antes de borrar (máximo 5 segundos)
-        await Promise.race([Cloud.leaveGroup().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
-        await Cloud.signOut();
-        [GROUP_KEY, JOIN_KEY, GROUP_HIDE_KEY].forEach((k) => writeLocal(k, null));
-      }
-      session = null;
-      stopTicker();
-      state.profile = null; // evita que se vuelva a guardar al recargar
-      try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(SESSION_KEY); } catch (e) { /* nada */ }
-      location.reload();
-    },
     "water-add": () => {
       today().water++;
       render();
@@ -3007,5 +3275,10 @@
     window.__errores && window.__errores.push(`${e.message} ${String(e.stack || "").split("\n")[1] || ""}`.trim());
     window.__planB && window.__planB();
   }
-  if (planNew) toast("🗓️ ¡Tu plan semanal está listo!");
+  if (planNew && Cloud.hasSession()) toast("🗓️ ¡Tu plan semanal está listo!");
+  // Cuenta: quien ya había entrado (por ejemplo, para el grupo) queda conectado; luego se trae lo último de la cuenta
+  if (Cloud.hasSession()) {
+    if (!sync.owner) afterLogin().catch((e) => console.warn(e));
+    else setTimeout(() => pullNow(), 600);
+  }
 })();
